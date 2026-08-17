@@ -4,6 +4,8 @@ const undoShortcut = process.platform === "darwin" ? "Meta+Z" : "Control+Z";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/demo/");
+  await expect(page.getByRole("heading", { name: "Your canvases" })).toBeVisible();
+  await page.getByRole("button", { name: "Create canvas" }).click();
   await expect(page.getByRole("heading", { name: "Text canvas" })).toBeVisible();
 });
 
