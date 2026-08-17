@@ -18,6 +18,8 @@ export const TEXT_BOX_OUTLINE_COLOR = "rgba(37, 99, 235, 0.22)";
 export const TEXT_BOX_BACKGROUND_COLOR = "#ffffff";
 export const LABEL_TEXT_COLOR = "#111827";
 export const TEXT_RESIZE_HANDLE_SIZE_SCREEN = 10;
+/** Invisible margin around each text box that makes pointer selection forgiving. */
+export const TEXT_BOX_HIT_SLOP_SCREEN = 12;
 
 export interface ObjectBox {
   readonly left: number;
@@ -25,6 +27,7 @@ export interface ObjectBox {
   readonly right: number;
   readonly bottom: number;
   readonly contentWidth: number;
+  readonly contentHeight: number;
 }
 
 export interface CanvasObjectType {
@@ -75,12 +78,14 @@ export const textObject: CanvasObjectType = {
     const measured = context.measureText(node.text || " ").width;
     const objectScale = node.scale ?? 1;
     const contentWidth = Math.max(TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN / scale, measured * objectScale);
+    const contentHeight = LABEL_FONT_SIZE * objectScale;
     return {
       left: node.x - padding - border,
       top: node.y - padding - border,
       right: node.x + contentWidth + padding + border,
-      bottom: node.y + LABEL_FONT_SIZE * objectScale + padding + border,
+      bottom: node.y + contentHeight + padding + border,
       contentWidth,
+      contentHeight,
     };
   },
 
@@ -124,24 +129,33 @@ export const textObject: CanvasObjectType = {
     context.restore();
   },
 
-  hitTest(nodes, point, selectedId, scale) {
+  hitTest(nodes, point, _selectedId, scale) {
     const context = getMeasurementContext();
     const directHit = hitTestLabels(context, nodes, point);
-    if (directHit !== undefined || selectedId === undefined) {
+    if (directHit !== undefined) {
       return directHit;
     }
-    const selected = nodes.find((node) => node.id === selectedId);
-    if (selected === undefined) {
-      return undefined;
+
+    // Glyph bounds can be only a few pixels tall when the page is zoomed out.
+    // Search every label's padded box with a fixed screen-space margin so the
+    // interaction target remains comfortable at every viewport scale.
+    const hitSlop = TEXT_BOX_HIT_SLOP_SCREEN / scale;
+    for (let index = nodes.length - 1; index >= 0; index -= 1) {
+      const node = nodes[index];
+      if (node === undefined) {
+        continue;
+      }
+      const bounds = this.measureBox(node, scale);
+      if (
+        point.x >= bounds.left - hitSlop &&
+        point.x <= bounds.right + hitSlop &&
+        point.y >= bounds.top - hitSlop &&
+        point.y <= bounds.bottom + hitSlop
+      ) {
+        return node;
+      }
     }
-    const bounds = this.measureBox(selected, scale);
-    const outline = TEXT_BOX_OUTLINE_SCREEN / scale;
-    return point.x >= bounds.left - outline &&
-      point.x <= bounds.right + outline &&
-      point.y >= bounds.top - outline &&
-      point.y <= bounds.bottom + outline
-      ? selected
-      : undefined;
+    return undefined;
   },
 
   createMoveCommand(id, x, y) {

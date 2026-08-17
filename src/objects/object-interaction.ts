@@ -265,6 +265,8 @@ export class ObjectInteractionController {
       position: "fixed",
       zIndex: "2147483647",
       margin: "0",
+      minWidth: "0",
+      minHeight: "0",
       padding: `${TEXT_BOX_PADDING_SCREEN}px`,
       border: `${TEXT_BOX_BORDER_SCREEN}px solid ${TEXT_BOX_BORDER_COLOR}`,
       borderRadius: `${TEXT_BOX_RADIUS_SCREEN}px`,
@@ -273,9 +275,11 @@ export class ObjectInteractionController {
       color: LABEL_TEXT_COLOR,
       fontFamily: "sans-serif",
       fontWeight: "400",
+      lineHeight: "normal",
       textAlign: "left",
       transformOrigin: "top left",
       boxSizing: "content-box",
+      appearance: "none",
     });
     const eventController = new AbortController();
     const active: ActiveInput = { element, session, eventController, composing: false };
@@ -313,12 +317,12 @@ export class ObjectInteractionController {
     }px`;
     const objectScale = textScale(active.session);
     active.element.style.fontSize = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
-    active.element.style.height = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
     const bounds = textObject.measureBox(
       { ...active.session, text: active.element.value },
       transform.scale,
     );
     active.element.style.width = `${bounds.contentWidth * transform.scale}px`;
+    active.element.style.height = `${bounds.contentHeight * transform.scale}px`;
   };
 
   finishInput(action: FinishInputAction): void {
