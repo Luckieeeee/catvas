@@ -6,9 +6,40 @@
     <title>Text canvas</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
-  <body>
+  <body data-view="library">
+    <section id="library-view" class="library-view" aria-labelledby="library-title">
+      <header class="library-bar">
+        <a class="library-brand" href="/demo/" aria-label="Canvas home">
+          <span class="brand-mark" aria-hidden="true">C</span>
+          <span>Canvas</span>
+        </a>
+        <span class="local-badge"><span class="status-dot" aria-hidden="true"></span>Saved locally</span>
+      </header>
+
+      <main class="library-main">
+        <div class="library-heading">
+          <p class="eyebrow">Your workspace</p>
+          <h1 id="library-title">Your canvases</h1>
+          <p class="library-intro">Pick up where you left off, or start with a fresh page.</p>
+        </div>
+
+        <p id="library-status" class="library-status" aria-live="polite">Loading canvases…</p>
+        <div id="canvas-grid" class="canvas-grid" aria-label="Saved canvases">
+          <button id="create-canvas-card" class="canvas-card create-card" type="button">
+            <span class="create-icon" aria-hidden="true">+</span>
+            <span class="create-copy">
+              <strong>Create canvas</strong>
+              <span>Start with a blank page</span>
+            </span>
+          </button>
+        </div>
+      </main>
+    </section>
+
+    <section id="editor-view" class="editor-view" aria-label="Canvas editor" hidden>
     <header class="app-bar">
       <div class="brand">
+        <button id="back-to-library" class="icon-button" type="button" aria-label="Back to your canvases">←</button>
         <span class="brand-mark" aria-hidden="true">T</span>
         <div>
           <h1>Text canvas</h1>
@@ -51,6 +82,7 @@
       <p class="keyboard-help"><kbd>Enter</kbd> edit selected <span aria-hidden="true">·</span> <kbd>Space</kbd> drag to pan <span aria-hidden="true">·</span> pinch to zoom</p>
       <p id="history-status" class="sr-only" aria-live="polite"></p>
     </footer>
+    </section>
     <script type="module" src="./app.js"></script>
   </body>
 </html>
