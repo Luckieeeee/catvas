@@ -69,7 +69,8 @@ Space and drag to pan. Touchscreen pinch and trackpad pinch zoom around the gest
 Labels render in document order as normal-weight, left-aligned `64px sans-serif`; measured
 ascent converts each stored top-left position to a Canvas baseline. Mouse-wheel and
 trackpad scrolling pan the viewport. Pointer hit testing uses measured bounds in reverse
-document order. Click a label to select it, drag the selection to move it, and
+document order plus a forgiving fixed-size screen margin around each text box. Click a
+label or its nearby hit area to select it, drag the selection to move it, and
 double-click it (or press Enter while selected) to edit it. A selected label also shows
 a bottom-right resize handle; drag it to scale the label uniformly from its top-left
 anchor.

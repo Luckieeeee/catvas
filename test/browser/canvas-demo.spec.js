@@ -142,6 +142,57 @@ test("hit-testing does not mutate the rendering context font", async ({ page }) 
   expect(font).toBe("13px serif");
 });
 
+test("selects text through a forgiving screen-space hit area", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const {
+      CanvasTextRenderer,
+      EditorController,
+      textObject,
+      worldToScreen,
+    } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "500px";
+    canvas.style.height = "400px";
+    document.body.append(canvas);
+
+    const controller = new EditorController({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [{ id: "easy-target", type: "text", x: 1800, y: 1800, text: "Select me" }],
+    });
+    const renderer = new CanvasTextRenderer({ canvas, controller });
+    const transform = renderer.getTransform();
+    const node = controller.getSnapshot().nodes[0];
+    const bounds = textObject.measureBox(node, transform.scale);
+    const target = worldToScreen({
+      x: bounds.left - 10 / transform.scale,
+      y: (bounds.top + bounds.bottom) / 2,
+    }, transform);
+    const rect = canvas.getBoundingClientRect();
+    const eventOptions = {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 51,
+      pointerType: "mouse",
+      button: 0,
+      clientX: rect.left + target.x,
+      clientY: rect.top + target.y,
+    };
+    canvas.dispatchEvent(new PointerEvent("pointermove", eventOptions));
+    const hoverCursor = canvas.style.cursor;
+    canvas.dispatchEvent(new PointerEvent("pointerdown", eventOptions));
+    canvas.dispatchEvent(new PointerEvent("pointerup", eventOptions));
+    const selectedId = renderer.getSelectedNodeId();
+
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return { hoverCursor, selectedId };
+  });
+
+  expect(result).toEqual({ hoverCursor: "move", selectedId: "easy-target" });
+});
+
 test("edits existing text and moves through undo and redo history", async ({ page }) => {
   const { canvas, position } = await canvasCenter(page);
   await createLabel(page, "Alpha", position);

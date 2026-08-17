@@ -281,12 +281,78 @@ export class ObjectInteractionController {
 
   showInput(session: Readonly<EditSession>): void {
     this.textInput.show(session);
+    this.finishInput("remove");
+    const element = document.createElement("input");
+    element.type = "text";
+    element.value = session.text;
+    element.className = "canvas-text-input";
+    element.setAttribute(
+      "aria-label",
+      session.kind === "create" ? "New canvas label" : "Edit canvas label",
+    );
+    Object.assign(element.style, {
+      position: "fixed",
+      zIndex: "2147483647",
+      margin: "0",
+      minWidth: "0",
+      minHeight: "0",
+      padding: `${TEXT_BOX_PADDING_SCREEN}px`,
+      border: `${TEXT_BOX_BORDER_SCREEN}px solid ${TEXT_BOX_BORDER_COLOR}`,
+      borderRadius: `${TEXT_BOX_RADIUS_SCREEN}px`,
+      outline: `${TEXT_BOX_OUTLINE_SCREEN}px solid ${TEXT_BOX_OUTLINE_COLOR}`,
+      background: TEXT_BOX_BACKGROUND_COLOR,
+      color: LABEL_TEXT_COLOR,
+      fontFamily: "sans-serif",
+      fontWeight: "400",
+      lineHeight: "normal",
+      textAlign: "left",
+      transformOrigin: "top left",
+      boxSizing: "content-box",
+      appearance: "none",
+    });
+    const eventController = new AbortController();
+    const active: ActiveInput = { element, session, eventController, composing: false };
+    this.activeInput = active;
+    const listenerOptions = { signal: eventController.signal };
+    element.addEventListener("input", this.refreshInput, listenerOptions);
+    element.addEventListener("keydown", this.handleInputKeyDown, listenerOptions);
+    element.addEventListener("blur", this.handleInputBlur, listenerOptions);
+    element.addEventListener("compositionstart", this.handleComposition, listenerOptions);
+    element.addEventListener("compositionend", this.handleComposition, listenerOptions);
+    this.inputParent.append(element);
+    this.reposition();
+    element.focus({ preventScroll: true });
+    element.select();
   }
 
   /** Repositions the inline editor after the viewport or page scroll changes. */
   reposition(): void {
     this.textInput.reposition();
   }
+
+  private readonly refreshInput = (): void => {
+    const active = this.activeInput;
+    if (active === undefined) {
+      return;
+    }
+    const transform = this.host.getTransform();
+    const rect = this.canvas.getBoundingClientRect();
+    const point = worldToScreen(active.session, transform);
+    active.element.style.left = `${
+      rect.left + point.x - TEXT_BOX_PADDING_SCREEN - TEXT_BOX_BORDER_SCREEN
+    }px`;
+    active.element.style.top = `${
+      rect.top + point.y - TEXT_BOX_PADDING_SCREEN - TEXT_BOX_BORDER_SCREEN
+    }px`;
+    const objectScale = textScale(active.session);
+    active.element.style.fontSize = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
+    const bounds = textObject.measureBox(
+      { ...active.session, text: active.element.value },
+      transform.scale,
+    );
+    active.element.style.width = `${bounds.contentWidth * transform.scale}px`;
+    active.element.style.height = `${bounds.contentHeight * transform.scale}px`;
+  };
 
   finishInput(action: FinishInputAction): void {
     this.textInput.finish(action);
