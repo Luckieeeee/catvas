@@ -12,7 +12,7 @@ html, body { height: 100%; }
 body {
   margin: 0;
   display: grid;
-  grid-template-rows: 72px minmax(0, 1fr) 38px;
+  grid-template-rows: auto minmax(0, 1fr) 38px;
   overflow: hidden;
 }
 
@@ -23,6 +23,7 @@ body {
   justify-content: space-between;
   gap: 24px;
   align-items: center;
+  min-height: 72px;
   padding: 0 24px;
   border-bottom: 1px solid #d7d4cc;
   background: rgba(255, 254, 250, 0.94);
@@ -35,6 +36,50 @@ body {
   gap: 12px;
   min-width: 0;
 }
+
+.document-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.saved-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+input,
+select {
+  min-height: 34px;
+  border: 1px solid #d5d2ca;
+  border-radius: 7px;
+  background: #fffefa;
+  color: #34322c;
+  font: 500 12px/1 inherit;
+}
+
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid rgba(86, 108, 91, 0.25);
+  outline-offset: 1px;
+}
+
+.title-input {
+  width: min(180px, 20vw);
+  padding: 0 10px;
+  font-weight: 650;
+}
+
+select {
+  max-width: 190px;
+  padding: 0 30px 0 9px;
+}
+
+#canvas-versions { max-width: 118px; }
 
 .brand-mark {
   display: grid;
@@ -78,6 +123,8 @@ button {
 button:hover:not(:disabled) { border-color: #969187; background: #fff; }
 button:focus-visible { outline: 3px solid rgba(86, 108, 91, 0.25); outline-offset: 1px; }
 button:disabled { color: #b0ada5; background: #f4f2ed; cursor: default; }
+button.primary { border-color: #24231f; background: #24231f; color: #fffefa; }
+button.primary:hover:not(:disabled) { border-color: #3f3d36; background: #3f3d36; }
 
 .workspace { min-width: 0; min-height: 0; }
 
@@ -99,11 +146,15 @@ button:disabled { color: #b0ada5; background: #f4f2ed; cursor: default; }
   z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 20px;
   padding: 0 24px;
   border-top: 1px solid #d7d4cc;
   background: #f7f5f0;
 }
+
+.save-status { color: #4f6654 !important; font-weight: 650; }
+.save-status.error { color: #9a3e35 !important; }
 
 .status-bar p {
   display: flex;
@@ -135,10 +186,25 @@ kbd {
   border: 0;
 }
 
-@media (max-width: 560px) {
-  body { grid-template-rows: 64px minmax(0, 1fr) 36px; }
+@media (max-width: 980px) {
+  .app-bar { flex-wrap: wrap; gap: 8px 14px; padding-block: 9px; }
+  .brand { flex: 1 1 auto; }
+  .document-tools { order: 3; width: 100%; }
+  .title-input { width: min(220px, 32vw); }
+  .saved-picker { flex: 1; }
+  #saved-canvases { flex: 1; max-width: none; }
+}
+
+@media (max-width: 620px) {
+  body { grid-template-rows: auto minmax(0, 1fr) 36px; }
   .app-bar, .status-bar { padding-inline: 14px; }
   .brand p, .keyboard-help { display: none; }
   .brand { gap: 9px; }
   .brand-mark { width: 32px; height: 32px; }
+  .actions { gap: 5px; }
+  .actions button { padding-inline: 9px; }
+  .document-tools { align-items: stretch; flex-direction: column; }
+  .title-input { width: 100%; }
+  .saved-picker { width: 100%; }
+  #canvas-versions { max-width: 104px; }
 }

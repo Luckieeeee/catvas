@@ -134,11 +134,7 @@ export function generateTextNodeId(document: CanvasTextDocument): string {
     }
   }
 
-  let candidate = largest + 1n;
-  while (ids.has(`text-${candidate}`)) {
-    candidate += 1n;
-  }
-  return `text-${candidate}`;
+  return `text-${largest + 1n}`;
 }
 
 export function findTextNode(state: EditorState, id: string): TextNode | undefined {

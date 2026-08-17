@@ -31,13 +31,11 @@ export interface CanvasObjectType {
   applyStyle(context: CanvasRenderingContext2D): void;
   draw(context: CanvasRenderingContext2D, node: Readonly<TextNode>): void;
   measureBox(
-    context: Pick<CanvasRenderingContext2D, "measureText" | "font">,
     node: Pick<TextNode, "x" | "y" | "text">,
     scale: number,
   ): ObjectBox;
   drawSelection(context: CanvasRenderingContext2D, node: Readonly<TextNode>, scale: number): void;
   hitTest(
-    context: Pick<CanvasRenderingContext2D, "measureText" | "font">,
     nodes: readonly TextNode[],
     point: Point,
     selectedId: string | undefined,
@@ -63,8 +61,8 @@ export const textObject: CanvasObjectType = {
     context.fillText(node.text, node.x, bounds.baseline);
   },
 
-  measureBox(context, node, scale) {
-    context.font = LABEL_FONT;
+  measureBox(node, scale) {
+    const context = getMeasurementContext();
     const border = TEXT_BOX_BORDER_SCREEN / scale;
     const padding = TEXT_BOX_PADDING_SCREEN / scale;
     const measured = context.measureText(node.text || " ").width;
@@ -79,7 +77,7 @@ export const textObject: CanvasObjectType = {
   },
 
   drawSelection(context, node, scale) {
-    const bounds = this.measureBox(context, node, scale);
+    const bounds = this.measureBox(node, scale);
     const radius = TEXT_BOX_RADIUS_SCREEN / scale;
     context.save();
     context.beginPath();
@@ -102,8 +100,8 @@ export const textObject: CanvasObjectType = {
     context.restore();
   },
 
-  hitTest(context, nodes, point, selectedId, scale) {
-    context.font = LABEL_FONT;
+  hitTest(nodes, point, selectedId, scale) {
+    const context = getMeasurementContext();
     const directHit = hitTestLabels(context, nodes, point);
     if (directHit !== undefined || selectedId === undefined) {
       return directHit;
@@ -112,7 +110,7 @@ export const textObject: CanvasObjectType = {
     if (selected === undefined) {
       return undefined;
     }
-    const bounds = this.measureBox(context, selected, scale);
+    const bounds = this.measureBox(selected, scale);
     const outline = TEXT_BOX_OUTLINE_SCREEN / scale;
     return point.x >= bounds.left - outline &&
       point.x <= bounds.right + outline &&
@@ -133,5 +131,19 @@ export const OBJECT_TYPES: Record<TextNode["type"], CanvasObjectType> = {
 
 export function objectTypeFor(node: Pick<TextNode, "type">): CanvasObjectType {
   return OBJECT_TYPES[node.type];
+}
+
+let measurementContext: CanvasRenderingContext2D | undefined;
+
+function getMeasurementContext(): CanvasRenderingContext2D {
+  if (measurementContext === undefined) {
+    const context = document.createElement("canvas").getContext("2d");
+    if (context === null) {
+      throw new Error("Canvas 2D is not available for text measurement");
+    }
+    context.font = LABEL_FONT;
+    measurementContext = context;
+  }
+  return measurementContext;
 }
 

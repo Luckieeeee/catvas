@@ -76,11 +76,13 @@ export class CanvasTextRenderer {
   private fitScale = 1;
   private hasSized = false;
   private selectedNodeId: string | undefined;
+  private cachedSnapshot: Readonly<CanvasTextDocument>;
   private destroyed = false;
 
   constructor(options: CanvasTextRendererOptions) {
     this.canvas = options.canvas;
     this.controller = options.controller;
+    this.cachedSnapshot = this.controller.getSnapshot();
     this.inputParent = options.inputParent ?? document.body;
     this.backgroundColor = options.backgroundColor ?? "#e6e8ec";
     this.pageColor = options.pageColor ?? "#ffffff";
@@ -102,11 +104,10 @@ export class CanvasTextRenderer {
       signal: this.eventController.signal,
     });
 
-    const page = this.controller.getSnapshot().page;
+    const page = this.cachedSnapshot.page;
     this.transform = computeFitTransform(1, 1, page.width, page.height);
     this.interaction = new ObjectInteractionController({
       canvas: this.canvas,
-      context: this.context,
       controller: this.controller,
       inputParent: this.inputParent,
       getTransform: () => this.transform,
@@ -117,6 +118,7 @@ export class CanvasTextRenderer {
       render: () => this.render(),
     });
     this.unsubscribe = this.controller.subscribe((event) => {
+      this.cachedSnapshot = event.snapshot;
       if (event.type === "edit-session-change") {
         if (event.reason === "begin") {
           if (event.session.kind === "edit") {
@@ -157,7 +159,7 @@ export class CanvasTextRenderer {
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(this.canvas);
     this.resize();
-    this.onChange?.(this.controller.getSnapshot());
+    this.onChange?.(this.cachedSnapshot);
   }
 
   getTransform(): CanvasTransform {
@@ -169,13 +171,13 @@ export class CanvasTextRenderer {
   }
 
   selectTextNode(id: string | undefined): void {
-    if (id !== undefined && !this.controller.getSnapshot().nodes.some((node) => node.id === id)) {
+    if (id !== undefined && !this.cachedSnapshot.nodes.some((node) => node.id === id)) {
       throw new RangeError(`No text node exists with ID ${JSON.stringify(id)}`);
     }
     this.setSelection(id);
   }
 
-  render(documentSnapshot = this.controller.getSnapshot()): void {
+  render(documentSnapshot = this.cachedSnapshot): void {
     if (this.destroyed) {
       return;
     }
@@ -250,7 +252,7 @@ export class CanvasTextRenderer {
       this.canvas.width = bitmapWidth;
       this.canvas.height = bitmapHeight;
     }
-    const page = this.controller.getSnapshot().page;
+    const page = this.cachedSnapshot.page;
     const fit = computeFitTransform(width, height, page.width, page.height);
     if (!this.hasSized) {
       this.transform = fit;
@@ -347,9 +349,8 @@ export class CanvasTextRenderer {
   }
 
   private hitTestAtWorldPoint(point: Point): TextNode | undefined {
-    const snapshot = this.controller.getSnapshot();
+    const snapshot = this.cachedSnapshot;
     return textObject.hitTest(
-      this.context,
       snapshot.nodes,
       point,
       this.selectedNodeId,

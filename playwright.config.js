@@ -10,8 +10,8 @@ export default defineConfig({
     headless: true,
   },
   webServer: {
-    command: "python3 -m http.server 4173",
+    command: "CANVAS_DB_PATH=:memory: npm run app",
     url: "http://127.0.0.1:4173/demo/",
-    reuseExistingServer: true,
+    reuseExistingServer: false,
   },
 });

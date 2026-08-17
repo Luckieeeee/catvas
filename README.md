@@ -67,9 +67,10 @@ to the 4096 × 4096 page. One uniform transform initially fits and centers the p
 preserves its world-space center and relative zoom across `ResizeObserver` updates. Hold
 Space and drag to pan. Touchscreen pinch and trackpad pinch zoom around the gesture anchor.
 Labels render in document order as normal-weight, left-aligned `64px sans-serif`; measured
-ascent converts each stored top-left position to a Canvas baseline. Pointer hit testing
-uses measured bounds in reverse document order. Click a label to select it, drag the
-selection to move it, and double-click it (or press Enter while selected) to edit it.
+ascent converts each stored top-left position to a Canvas baseline. Mouse-wheel and
+trackpad scrolling pan the viewport. Pointer hit testing uses measured bounds in reverse
+document order. Click a label to select it, drag the selection to move it, and
+double-click it (or press Enter while selected) to edit it.
 Create, selection, and edit states share the same textbox geometry and visual treatment.
 Selection is renderer-only state and is not serialized. A drag is previewed live and
 committed as one `MoveTextCommand` on pointer-up, so the entire move is one undo/redo step.

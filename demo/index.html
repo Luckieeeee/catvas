@@ -16,9 +16,27 @@
         </div>
       </div>
 
+      <div class="document-tools">
+        <label class="sr-only" for="canvas-title">Canvas title</label>
+        <input id="canvas-title" class="title-input" type="text" value="Untitled canvas" maxlength="120" aria-label="Canvas title" />
+        <div class="saved-picker">
+          <label class="sr-only" for="saved-canvases">Saved canvases</label>
+          <select id="saved-canvases" aria-label="Saved canvases">
+            <option value="">Open saved canvas…</option>
+          </select>
+          <label class="sr-only" for="canvas-versions">Saved version</label>
+          <select id="canvas-versions" aria-label="Saved version" disabled>
+            <option value="">Version</option>
+          </select>
+          <button id="load" type="button" disabled>Load</button>
+        </div>
+      </div>
+
       <div class="actions" aria-label="Canvas actions">
         <button id="undo" type="button">Undo</button>
         <button id="redo" type="button">Redo</button>
+        <button id="new-canvas" type="button">New</button>
+        <button id="save" class="primary" type="button">Save</button>
       </div>
     </header>
 
@@ -29,6 +47,7 @@
     </main>
 
     <footer class="status-bar">
+      <p id="save-status" class="save-status" aria-live="polite">Not saved</p>
       <p class="keyboard-help"><kbd>Enter</kbd> edit selected <span aria-hidden="true">·</span> <kbd>Space</kbd> drag to pan <span aria-hidden="true">·</span> pinch to zoom</p>
       <p id="history-status" class="sr-only" aria-live="polite"></p>
     </footer>

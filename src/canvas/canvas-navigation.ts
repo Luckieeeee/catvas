@@ -206,10 +206,17 @@ export class CanvasNavigationController {
   };
 
   private readonly handleWheel = (event: WheelEvent): void => {
-    if (!event.ctrlKey) {
-      return;
+    this.options.onGestureStart?.();
+    if (event.ctrlKey) {
+      this.zoomAt(Math.exp(-event.deltaY * 0.01), this.clientToLocal(event.clientX, event.clientY));
+    } else {
+      const transform = this.options.getTransform();
+      this.options.setTransform(panViewport(
+        transform,
+        event.deltaX / transform.scale,
+        event.deltaY / transform.scale,
+      ));
     }
-    this.zoomAt(Math.exp(-event.deltaY * 0.01), this.clientToLocal(event.clientX, event.clientY));
     event.preventDefault();
   };
 

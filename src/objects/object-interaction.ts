@@ -23,7 +23,6 @@ import {
 /** Presentation and input services the interaction controller borrows from the renderer. */
 export interface ObjectInteractionHost {
   readonly canvas: HTMLCanvasElement;
-  readonly context: CanvasRenderingContext2D;
   readonly controller: TextCanvasEditor;
   readonly inputParent: HTMLElement;
   getTransform(): CanvasTransform;
@@ -69,7 +68,6 @@ const DRAG_THRESHOLD = 3;
 export class ObjectInteractionController {
   private readonly host: ObjectInteractionHost;
   private readonly canvas: HTMLCanvasElement;
-  private readonly context: CanvasRenderingContext2D;
   private readonly controller: TextCanvasEditor;
   private readonly inputParent: HTMLElement;
   private drag: ObjectDrag | undefined;
@@ -78,7 +76,6 @@ export class ObjectInteractionController {
   constructor(host: ObjectInteractionHost) {
     this.host = host;
     this.canvas = host.canvas;
-    this.context = host.context;
     this.controller = host.controller;
     this.inputParent = host.inputParent;
   }
@@ -308,7 +305,6 @@ export class ObjectInteractionController {
     }
     const transform = this.host.getTransform();
     const bounds = textObject.measureBox(
-      this.context,
       { x: active.session.x, y: active.session.y, text: active.element.value },
       transform.scale,
     );

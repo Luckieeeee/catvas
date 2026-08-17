@@ -29,11 +29,92 @@ test("converts an on-paper click into a committed text item", async ({ page }) =
   // The square paper is centered, so the far-left letterbox should stay inert.
   if (box.width > box.height + 20) {
     await canvas.click({ position: { x: 8, y: box.height / 2 } });
-    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "New canvas label" })).toHaveCount(0);
   }
 
   await createLabel(page, "A quiet thought", position);
   await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+});
+
+test("reuses emitted snapshots across renderer hot paths", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { CanvasTextRenderer, EditorController } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "400px";
+    canvas.style.height = "300px";
+    document.body.append(canvas);
+
+    const controller = new EditorController();
+    const getSnapshot = controller.getSnapshot.bind(controller);
+    let snapshotReads = 0;
+    controller.getSnapshot = () => {
+      snapshotReads += 1;
+      return getSnapshot();
+    };
+    const renderer = new CanvasTextRenderer({ canvas, controller });
+
+    controller.loadJSON({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [{ id: "cached", type: "text", x: 2048, y: 2048, text: "Cached" }],
+    });
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent("pointermove", {
+      bubbles: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2 + 1,
+    }));
+    renderer.render();
+    renderer.selectTextNode("cached");
+    window.dispatchEvent(new Event("resize"));
+
+    const cursor = canvas.style.cursor;
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return { cursor, snapshotReads };
+  });
+
+  expect(result).toEqual({ cursor: "move", snapshotReads: 1 });
+});
+
+test("hit-testing does not mutate the rendering context font", async ({ page }) => {
+  const font = await page.evaluate(async () => {
+    const { CanvasTextRenderer, EditorController } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "400px";
+    canvas.style.height = "300px";
+    document.body.append(canvas);
+
+    const controller = new EditorController();
+    const renderer = new CanvasTextRenderer({ canvas, controller });
+    controller.loadJSON({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [{ id: "label", type: "text", x: 2048, y: 2048, text: "Label" }],
+    });
+
+    const context = canvas.getContext("2d");
+    context.font = "13px serif";
+    const rect = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent("pointermove", {
+      bubbles: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+    }));
+
+    const renderingFont = context.font;
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return renderingFont;
+  });
+
+  expect(font).toBe("13px serif");
 });
 
 test("edits existing text and moves through undo and redo history", async ({ page }) => {
@@ -116,6 +197,34 @@ test("pans the paper while Space is held and the mouse is dragged", async ({ pag
     position: { x: position.x + delta.x + 2, y: position.y + delta.y + 2 },
   });
   await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Anchor");
+});
+
+test("pans the paper with a plain mouse wheel", async ({ page }) => {
+  const { canvas, position } = await canvasCenter(page);
+  await createLabel(page, "Wheel", position);
+
+  await canvas.evaluate((element, center) => {
+    const rect = element.getBoundingClientRect();
+    element.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -Math.log(2) / 0.01,
+      clientX: rect.left + center.x,
+      clientY: rect.top + center.y,
+    }));
+    element.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaX: -80,
+      deltaY: -40,
+      clientX: rect.left + center.x,
+      clientY: rect.top + center.y,
+    }));
+  }, position);
+
+  await canvas.dblclick({ position: { x: position.x + 82, y: position.y + 42 } });
+  await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Wheel");
 });
 
 test("zooms around the midpoint of a two-finger pinch", async ({ page }) => {
