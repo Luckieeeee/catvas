@@ -117,18 +117,14 @@ export class EditorController implements TextCanvasEditor {
   private destroyed = false;
 
   constructor(initialDocument: unknown = createDocument()) {
-    validateDocument(initialDocument);
-    this.commands = new CommandStack(createEditorState(cloneValue(initialDocument)));
+    this.commands = createCommandStack(initialDocument);
   }
 
   loadJSON(value: unknown): void {
     this.assertMutable();
 
     // Complete every fallible operation before replacing any controller state.
-    validateDocument(value);
-    const document = cloneValue(value);
-    validateDocument(document);
-    const replacement = new CommandStack(createEditorState(document));
+    const replacement = createCommandStack(value);
     const cancelled = this.activeSession;
 
     this.commands = replacement;
@@ -167,34 +163,19 @@ export class EditorController implements TextCanvasEditor {
       throw new TypeError("text must be a string");
     }
     const session = this.requireActiveSession();
-    this.activeSession = undefined;
 
-    if (session.kind === "create") {
-      if (text.length === 0) {
-        this.emitSessionChange("cancel", session);
-        return;
-      }
-      this.commitCommand(
-        new AddTextCommand({ x: session.x, y: session.y, text }),
-        session,
-      );
-      return;
-    } else if (text.length === 0) {
-      this.commitCommand(new RemoveTextCommand(session.id), session);
-      return;
-    } else if (text !== session.text) {
-      this.commitCommand(new EditTextCommand(session.id, { text }), session);
+    if (session.kind === "create" && text.length === 0) {
+      this.finishSession("cancel", session);
       return;
     }
 
-    this.emitSessionChange("commit", session);
+    const command = editCommand(session, text);
+    this.finishSession("commit", session, command);
   }
 
   cancelEdit(): void {
     this.assertMutable();
-    const session = this.requireActiveSession();
-    this.activeSession = undefined;
-    this.emitSessionChange("cancel", session);
+    this.finishSession("cancel", this.requireActiveSession());
   }
 
   execute(command: Command): void {
@@ -202,7 +183,7 @@ export class EditorController implements TextCanvasEditor {
     if (!isCommand(command)) {
       throw new TypeError("command must provide do() and undo() methods");
     }
-    if (this.applyCommand(command)) {
+    if (this.changesState(() => this.commands.execute(command))) {
       this.emit(this.commandExecutionEvent("api"));
     }
   }
@@ -275,26 +256,32 @@ export class EditorController implements TextCanvasEditor {
     return this.activeSession;
   }
 
-  private commitCommand(command: Command, session: EditSession): void {
+  private finishSession(
+    reason: "commit" | "cancel",
+    session: EditSession,
+    command?: Command,
+  ): void {
+    this.activeSession = undefined;
     const events: EditorEvent[] = [];
-    if (this.applyCommand(command)) {
+    if (
+      command !== undefined &&
+      this.changesState(() => this.commands.execute(command))
+    ) {
       events.push(this.commandExecutionEvent("edit-session"));
     }
-    events.push(this.sessionChangeEvent("commit", session));
+    events.push(this.sessionChangeEvent(reason, session));
     this.emit(...events);
   }
 
-  private applyCommand(command: Command): boolean {
+  private changesState(update: () => void): boolean {
     const before = this.commands.state;
-    this.commands.execute(command);
+    update();
     return this.commands.state !== before;
   }
 
   private moveHistory(type: "undo" | "redo"): void {
     this.assertMutable();
-    const before = this.commands.state;
-    this.commands[type]();
-    if (this.commands.state !== before) {
+    if (this.changesState(() => this.commands[type]())) {
       this.emit({ type, snapshot: this.snapshot() });
     }
   }
@@ -303,10 +290,6 @@ export class EditorController implements TextCanvasEditor {
     source: CommandExecutionEvent["source"],
   ): CommandExecutionEvent {
     return { type: "command-execution", source, snapshot: this.snapshot() };
-  }
-
-  private emitSessionChange(reason: EditSessionChangeReason, session: EditSession): void {
-    this.emit(this.sessionChangeEvent(reason, session));
   }
 
   private sessionChangeEvent(
@@ -370,6 +353,25 @@ export function createTextCanvasEditor(initialDocument?: unknown): TextCanvasEdi
 
 function sessionFromNode(node: TextNode): ExistingEditSession {
   return { kind: "edit", id: node.id, x: node.x, y: node.y, text: node.text };
+}
+
+function editCommand(session: EditSession, text: string): Command | undefined {
+  if (session.kind === "create") {
+    return new AddTextCommand({ x: session.x, y: session.y, text });
+  }
+  if (text.length === 0) {
+    return new RemoveTextCommand(session.id);
+  }
+  return text === session.text
+    ? undefined
+    : new EditTextCommand(session.id, { text });
+}
+
+function createCommandStack(value: unknown): CommandStack {
+  validateDocument(value);
+  const document = cloneValue(value);
+  validateDocument(document);
+  return new CommandStack(createEditorState(document));
 }
 
 function validateCreatePosition(x: number, y: number): void {

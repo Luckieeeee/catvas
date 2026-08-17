@@ -1,7 +1,8 @@
-# Canvas text document model
+# Canvas text document
 
 A dependency-free, framework-independent TypeScript model and command engine for a fixed
-4096 x 4096 text canvas. It has no DOM or Canvas API dependencies.
+4096 x 4096 text canvas, plus an optional browser Canvas 2D presentation layer. The model
+and controller have no DOM or Canvas API dependencies.
 
 ```ts
 import {
@@ -37,6 +38,54 @@ const savedDocument = editor.toJSON();
 unsubscribe();
 editor.destroy();
 ```
+
+## Canvas 2D renderer
+
+`CanvasTextRenderer` connects a viewport-sized `<canvas>` and native text input to the
+public controller API:
+
+```ts
+import { CanvasTextRenderer, TextCanvasEditor } from "canvas-text-document";
+
+const controller = new TextCanvasEditor();
+const renderer = new CanvasTextRenderer({
+  canvas: document.querySelector("canvas")!,
+  controller,
+});
+
+// Use these for buttons; both commit an active edit before moving history.
+renderer.undo();
+renderer.redo();
+
+// Remove the input, observer, subscription, and browser event listeners.
+renderer.destroy();
+controller.destroy();
+```
+
+The backing bitmap follows the canvas viewport and `devicePixelRatio`; it is never sized
+to the 4096 × 4096 page. One uniform transform fits and centers the page and is recomputed
+by `ResizeObserver`. Labels render in document order as normal-weight, left-aligned
+`64px sans-serif`; measured ascent converts each stored top-left position to a Canvas
+baseline. Pointer hit testing uses measured bounds in reverse document order.
+
+Click empty page space to create a label, or click a label to edit it. The overlay is a
+native single-line `<input>`, preserving browser clipboard, selection, IME, and mobile
+keyboard behavior. Enter and blur commit, Escape cancels, and a guarded teardown prevents
+Enter followed by blur from committing twice. Empty new text cancels; empty edited text
+removes the label.
+
+Keyboard history shortcuts are Cmd+Z / Cmd+Shift+Z on macOS and Ctrl+Z / Ctrl+Y /
+Ctrl+Shift+Z on Windows and Linux. The documented active-edit policy is **commit first,
+then navigate history**.
+
+## Demo
+
+```sh
+npm run demo
+```
+
+Open `http://127.0.0.1:4173/demo/`. The demo includes the canvas viewport, undo/redo
+buttons and current availability, and JSON import/export controls.
 
 `beginCreate` and `beginEdit` return detached, frozen initial session values for a
 renderer to present. Starting a session cancels any uncommitted session. A complete
@@ -86,4 +135,19 @@ a no-op; use `RemoveTextCommand` when clearing an existing node. Command history
 
 ```sh
 npm test
+npm run test:browser
 ```
+
+The Node tests cover fit transforms, coordinate mapping at several viewport sizes,
+viewport/DPR backing sizes, measured baselines, and overlapping-label hit order. The
+Playwright smoke tests cover create → export → load → edit → undo/redo, removal through
+empty text, cancellation, blur, clipboard paste, IME composition, and the active-edit
+history policy.
+
+## Limitations
+
+- Navigation is fit-only; there is no pan or zoom.
+- Labels use one fixed font, size, weight, color, and single-line style.
+- Exact glyph bounds and fallback behavior depend on browser font metrics.
+- The canvas has an accessible name and the native input is accessible while editing,
+  but existing canvas labels have only partial screen-reader accessibility.

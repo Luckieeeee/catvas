@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  computeBackingStoreSize,
+  computeFitTransform,
+  hitTestLabels,
+  isPointOnPage,
+  measureTextBounds,
+  screenToWorld,
+  worldToScreen,
+} from "../dist/src/index.js";
+
+const fakeContext = {
+  measureText(text) {
+    return {
+      width: text.length * 32,
+      actualBoundingBoxAscent: 48,
+      actualBoundingBoxDescent: 16,
+      actualBoundingBoxLeft: 2,
+      actualBoundingBoxRight: text.length * 32 - 2,
+    };
+  },
+};
+
+test("fit transform centers the page and round-trips coordinates across viewports", () => {
+  for (const [width, height] of [[800, 600], [320, 900], [1440, 900], [1, 1]]) {
+    const transform = computeFitTransform(width, height, 4096, 4096);
+    const point = { x: 1234.5, y: 3456.75 };
+    const restored = screenToWorld(worldToScreen(point, transform), transform);
+    assert.ok(Math.abs(restored.x - point.x) < 1e-9);
+    assert.ok(Math.abs(restored.y - point.y) < 1e-9);
+    assert.equal(transform.pageWidth * transform.scale <= width + 1e-9, true);
+    assert.equal(transform.pageHeight * transform.scale <= height + 1e-9, true);
+  }
+});
+
+test("backing store follows viewport CSS size and DPR instead of page size", () => {
+  assert.deepEqual(computeBackingStoreSize(800, 600, 1), { width: 800, height: 600 });
+  assert.deepEqual(computeBackingStoreSize(800, 600, 2), { width: 1600, height: 1200 });
+  assert.deepEqual(computeBackingStoreSize(375.5, 667.25, 3), { width: 1127, height: 2002 });
+});
+
+test("page boundary accepts page points and rejects letterboxed space", () => {
+  const transform = computeFitTransform(800, 600, 4096, 4096);
+  assert.equal(isPointOnPage(screenToWorld({ x: 99, y: 0 }, transform), transform), false);
+  assert.equal(isPointOnPage(screenToWorld({ x: 100, y: 100 }, transform), transform), true);
+  assert.equal(isPointOnPage({ x: 4097, y: 10 }, transform), false);
+});
+
+test("measured ascent converts stored top-left y to a canvas baseline", () => {
+  assert.deepEqual(measureTextBounds(fakeContext, { x: 100, y: 200, text: "abc" }), {
+    left: 98,
+    top: 200,
+    right: 194,
+    bottom: 264,
+    baseline: 248,
+  });
+});
+
+test("overlapping labels hit-test in reverse document render order", () => {
+  const nodes = [
+    { id: "bottom", type: "text", x: 100, y: 100, text: "bottom" },
+    { id: "top", type: "text", x: 100, y: 100, text: "top" },
+  ];
+  assert.equal(hitTestLabels(fakeContext, nodes, { x: 110, y: 110 })?.id, "top");
+  assert.equal(hitTestLabels(fakeContext, nodes, { x: 10, y: 10 }), undefined);
+});

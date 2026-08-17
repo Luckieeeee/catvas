@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Canvas text document demo</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <div>
+        <h1>Canvas text document</h1>
+        <p>Click the page to add a label. Click a label to edit it.</p>
+      </div>
+      <div class="actions" aria-label="Document actions">
+        <button id="undo" type="button">Undo</button>
+        <button id="redo" type="button">Redo</button>
+        <button id="export" type="button">Export JSON</button>
+      </div>
+      <p id="history-status" class="status" aria-live="polite"></p>
+    </header>
+
+    <main>
+      <section class="viewport" aria-label="Canvas viewport">
+        <canvas id="canvas" data-testid="canvas"></canvas>
+      </section>
+      <aside class="data-panel">
+        <label for="json">Document JSON</label>
+        <textarea id="json" spellcheck="false" aria-describedby="json-help"></textarea>
+        <p id="json-help">Export writes here. Paste a document and choose Import JSON to load it.</p>
+        <button id="import" type="button">Import JSON</button>
+        <output id="message" aria-live="polite"></output>
+      </aside>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

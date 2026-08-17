@@ -18,7 +18,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.js",
-    "check": "npm run build && npm test"
+    "test:browser": "npm run build && playwright test",
+    "demo": "npm run build && python3 -m http.server 4173",
+    "check": "npm test && npm run test:browser"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.55.1"
   },
   "engines": {
     "node": ">=18"
