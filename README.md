@@ -68,6 +68,31 @@ by `ResizeObserver`. Labels render in document order as normal-weight, left-alig
 `64px sans-serif`; measured ascent converts each stored top-left position to a Canvas
 baseline. Pointer hit testing uses measured bounds in reverse document order.
 
+## Viewport geometry
+
+The framework-independent geometry API is ready for a future navigable frontend. A
+transform can be panned in page units, zoomed around any viewport anchor, resized while
+preserving its world-coordinate center, queried for visible world bounds, and constrained
+to the fixed page:
+
+```ts
+import {
+  computeFitTransform,
+  constrainViewportToPage,
+  panViewport,
+  zoomViewport,
+} from "canvas-text-document";
+
+let viewport = computeFitTransform(800, 600, 4096, 4096);
+viewport = zoomViewport(viewport, 2, { x: 400, y: 300 });
+viewport = constrainViewportToPage(panViewport(viewport, 200, 0));
+```
+
+These functions are immutable, validate non-finite geometry, and have no DOM or Canvas
+API dependencies. Viewport state is deliberately separate from the serialized document
+and command history. The browser renderer remains fit-only and does not yet install pan
+or zoom interactions.
+
 Click empty page space to create a label, or click a label to edit it. The overlay is a
 native single-line `<input>`, preserving browser clipboard, selection, IME, and mobile
 keyboard behavior. Enter and blur commit, Escape cancels, and a guarded teardown prevents
@@ -146,7 +171,7 @@ history policy.
 
 ## Limitations
 
-- Navigation is fit-only; there is no pan or zoom.
+- The browser renderer is fit-only; backend pan and zoom geometry is not wired to UI input.
 - Labels use one fixed font, size, weight, color, and single-line style.
 - Exact glyph bounds and fallback behavior depend on browser font metrics.
 - The canvas has an accessible name and the native input is accessible while editing,
