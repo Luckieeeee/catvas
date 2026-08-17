@@ -68,7 +68,11 @@ preserves its world-space center and relative zoom across `ResizeObserver` updat
 Space and drag to pan. Touchscreen pinch and trackpad pinch zoom around the gesture anchor.
 Labels render in document order as normal-weight, left-aligned `64px sans-serif`; measured
 ascent converts each stored top-left position to a Canvas baseline. Pointer hit testing
-uses measured bounds in reverse document order.
+uses measured bounds in reverse document order. Click a label to select it, drag the
+selection to move it, and double-click it (or press Enter while selected) to edit it.
+Create, selection, and edit states share the same textbox geometry and visual treatment.
+Selection is renderer-only state and is not serialized. A drag is previewed live and
+committed as one `MoveTextCommand` on pointer-up, so the entire move is one undo/redo step.
 
 `CanvasNavigationController` owns the DOM gesture lifecycle and reports viewport changes
 back to `CanvasTextRenderer`, keeping pointer movement separate from drawing and text input.
@@ -97,11 +101,11 @@ These functions are immutable, validate non-finite geometry, and have no DOM or 
 API dependencies. Viewport state is deliberately separate from the serialized document
 and command history.
 
-Click empty page space to create a label, or click a label to edit it. The overlay is a
-native single-line `<input>`, preserving browser clipboard, selection, IME, and mobile
-keyboard behavior. Enter and blur commit, Escape cancels, and a guarded teardown prevents
-Enter followed by blur from committing twice. Empty new text cancels; empty edited text
-removes the label.
+Click empty page space to create a label, or double-click a label to edit it. The overlay
+is a native single-line `<input>`, preserving browser clipboard, selection, IME, and
+mobile keyboard behavior. Enter and blur commit, Escape cancels, and a guarded teardown
+prevents Enter followed by blur from committing twice. Empty new text cancels; empty
+edited text removes the label.
 
 Keyboard history shortcuts are Cmd+Z / Cmd+Shift+Z on macOS and Ctrl+Z / Ctrl+Y /
 Ctrl+Shift+Z on Windows and Linux. The documented active-edit policy is **commit first,
@@ -159,8 +163,9 @@ boundary. Unknown fields are preserved by serialization so compatible extension 
 round-trip without loss.
 
 `AddTextCommand` ignores empty text. `EditTextCommand` also treats an empty replacement as
-a no-op; use `RemoveTextCommand` when clearing an existing node. Command history belongs to
-`CommandStack` and is never part of a serialized document.
+a no-op; use `RemoveTextCommand` when clearing an existing node. `MoveTextCommand` changes
+only a node's coordinates and restores the original coordinates on undo. Command history
+belongs to `CommandStack` and is never part of a serialized document.
 
 ## Development
 

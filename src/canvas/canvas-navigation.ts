@@ -12,6 +12,13 @@ export interface CanvasNavigationOptions {
   readonly setTransform: (transform: CanvasTransform) => void;
   readonly onActivate: (clientPoint: Point) => void;
   readonly onGestureStart?: () => void;
+  /** Claims a non-touch primary-pointer gesture, for example to drag a node. */
+  readonly onInteractionStart?: (clientPoint: Point, pointerId: number) => boolean;
+  readonly onInteractionMove?: (clientPoint: Point, pointerId: number) => void;
+  readonly onInteractionEnd?: (clientPoint: Point, pointerId: number) => void;
+  readonly onInteractionCancel?: (pointerId: number) => void;
+  readonly onHover?: (clientPoint: Point) => void;
+  readonly onHoverEnd?: () => void;
 }
 
 interface PanGesture {
@@ -42,6 +49,7 @@ export class CanvasNavigationController {
   private readonly eventController = new AbortController();
   private readonly touchPoints = new Map<number, TouchPoint>();
   private panGesture: PanGesture | undefined;
+  private interactionPointerId: number | undefined;
   private pinchGesture: PinchGesture | undefined;
   private touchGesturePinched = false;
   private spacePressed = false;
@@ -56,6 +64,7 @@ export class CanvasNavigationController {
     options.canvas.addEventListener("pointermove", this.handlePointerMove, listenerOptions);
     options.canvas.addEventListener("pointerup", this.handlePointerUp, listenerOptions);
     options.canvas.addEventListener("pointercancel", this.handlePointerCancel, listenerOptions);
+    options.canvas.addEventListener("pointerleave", this.handlePointerLeave, listenerOptions);
     options.canvas.addEventListener("wheel", this.handleWheel, {
       ...listenerOptions,
       passive: false,
@@ -70,9 +79,12 @@ export class CanvasNavigationController {
       return;
     }
     this.destroyed = true;
+    if (this.interactionPointerId !== undefined) {
+      this.endInteraction(this.interactionPointerId);
+    }
     this.endPanGesture();
     for (const pointerId of this.touchPoints.keys()) {
-      this.releasePointer(pointerId);
+      this.setPointerCapture(pointerId, false);
     }
     this.touchPoints.clear();
     this.eventController.abort();
@@ -93,12 +105,21 @@ export class CanvasNavigationController {
         lastX: event.clientX,
         lastY: event.clientY,
       };
-      this.capturePointer(event.pointerId);
+      this.setPointerCapture(event.pointerId, true);
       this.updateCursor();
       event.preventDefault();
       return;
     }
-    this.options.onActivate({ x: event.clientX, y: event.clientY });
+    if (this.options.onInteractionStart?.(
+      clientPoint(event),
+      event.pointerId,
+    )) {
+      this.interactionPointerId = event.pointerId;
+      this.setPointerCapture(event.pointerId, true);
+      event.preventDefault();
+      return;
+    }
+    this.options.onActivate(clientPoint(event));
     event.preventDefault();
   };
 
@@ -116,8 +137,23 @@ export class CanvasNavigationController {
       return;
     }
 
+    if (this.interactionPointerId === event.pointerId) {
+      this.options.onInteractionMove?.(
+        clientPoint(event),
+        event.pointerId,
+      );
+      event.preventDefault();
+      return;
+    }
+
     const pan = this.panGesture;
-    if (pan === undefined || pan.pointerId !== event.pointerId) {
+    if (pan === undefined) {
+      if (!this.spacePressed) {
+        this.options.onHover?.(clientPoint(event));
+      }
+      return;
+    }
+    if (pan.pointerId !== event.pointerId) {
       return;
     }
     const deltaX = event.clientX - pan.lastX;
@@ -138,6 +174,10 @@ export class CanvasNavigationController {
       this.endTouch(event, true);
       return;
     }
+    if (this.endInteraction(event.pointerId, clientPoint(event))) {
+      event.preventDefault();
+      return;
+    }
     if (this.endPanGesture(event.pointerId)) {
       event.preventDefault();
     }
@@ -148,7 +188,21 @@ export class CanvasNavigationController {
       this.endTouch(event, false);
       return;
     }
+    if (this.endInteraction(event.pointerId)) {
+      return;
+    }
     this.endPanGesture(event.pointerId);
+  };
+
+  private readonly handlePointerLeave = (event: PointerEvent): void => {
+    if (
+      event.pointerType !== "touch" &&
+      this.interactionPointerId === undefined &&
+      this.panGesture === undefined &&
+      !this.spacePressed
+    ) {
+      this.options.onHoverEnd?.();
+    }
   };
 
   private readonly handleWheel = (event: WheelEvent): void => {
@@ -209,7 +263,7 @@ export class CanvasNavigationController {
       x: local.x,
       y: local.y,
     });
-    this.capturePointer(event.pointerId);
+    this.setPointerCapture(event.pointerId, true);
     if (this.touchPoints.size >= 2) {
       this.touchGesturePinched = true;
     }
@@ -229,9 +283,11 @@ export class CanvasNavigationController {
       return;
     }
 
-    const transform = this.options.getTransform();
-    const factor = this.clampZoomFactor(current.distance / previous.distance, transform);
-    let next = zoomViewport(transform, factor, previous.center);
+    let next = this.getZoomedTransform(
+      this.options.getTransform(),
+      current.distance / previous.distance,
+      previous.center,
+    );
     next = panViewport(
       next,
       -(current.center.x - previous.center.x) / next.scale,
@@ -252,13 +308,13 @@ export class CanvasNavigationController {
       Math.hypot(point.x - point.startX, point.y - point.startY) <= TOUCH_TAP_TOLERANCE;
 
     this.touchPoints.delete(event.pointerId);
-    this.releasePointer(event.pointerId);
+    this.setPointerCapture(event.pointerId, false);
     this.syncPinchGesture();
     if (this.touchPoints.size === 0) {
       this.touchGesturePinched = false;
     }
     if (tap) {
-      this.options.onActivate({ x: event.clientX, y: event.clientY });
+      this.options.onActivate(clientPoint(event));
     }
     event.preventDefault();
   }
@@ -281,18 +337,22 @@ export class CanvasNavigationController {
 
   private zoomAt(requestedFactor: number, anchor: Point): void {
     const transform = this.options.getTransform();
-    const factor = this.clampZoomFactor(requestedFactor, transform);
-    if (factor !== 1) {
-      this.options.setTransform(zoomViewport(transform, factor, anchor));
+    const next = this.getZoomedTransform(transform, requestedFactor, anchor);
+    if (next.scale !== transform.scale) {
+      this.options.setTransform(next);
     }
   }
 
-  private clampZoomFactor(requestedFactor: number, transform: CanvasTransform): number {
+  private getZoomedTransform(
+    transform: CanvasTransform,
+    requestedFactor: number,
+    anchor: Point,
+  ): CanvasTransform {
     const fitScale = this.options.getFitScale();
     const minimum = fitScale * MIN_ZOOM_FACTOR;
     const maximum = fitScale * MAX_ZOOM_FACTOR;
     const target = Math.min(maximum, Math.max(minimum, transform.scale * requestedFactor));
-    return target / transform.scale;
+    return zoomViewport(transform, target / transform.scale, anchor);
   }
 
   private clientToLocal(clientX: number, clientY: number): Point {
@@ -300,22 +360,30 @@ export class CanvasNavigationController {
     return { x: clientX - rect.left, y: clientY - rect.top };
   }
 
-  private capturePointer(pointerId: number): void {
+  private setPointerCapture(pointerId: number, captured: boolean): void {
     try {
-      this.options.canvas.setPointerCapture(pointerId);
-    } catch {
-      // Synthetic pointer events may not represent an active browser pointer.
-    }
-  }
-
-  private releasePointer(pointerId: number): void {
-    try {
-      if (this.options.canvas.hasPointerCapture(pointerId)) {
+      if (captured) {
+        this.options.canvas.setPointerCapture(pointerId);
+      } else if (this.options.canvas.hasPointerCapture(pointerId)) {
         this.options.canvas.releasePointerCapture(pointerId);
       }
     } catch {
-      // The pointer can already be released when the window loses focus.
+      // Capture can fail for synthetic or already released pointers.
     }
+  }
+
+  private endInteraction(pointerId: number, point?: Point): boolean {
+    if (this.interactionPointerId !== pointerId) {
+      return false;
+    }
+    this.interactionPointerId = undefined;
+    this.setPointerCapture(pointerId, false);
+    if (point === undefined) {
+      this.options.onInteractionCancel?.(pointerId);
+    } else {
+      this.options.onInteractionEnd?.(point, pointerId);
+    }
+    return true;
   }
 
   private syncPinchGesture(): void {
@@ -328,7 +396,7 @@ export class CanvasNavigationController {
       return false;
     }
     this.panGesture = undefined;
-    this.releasePointer(pan.pointerId);
+    this.setPointerCapture(pan.pointerId, false);
     this.updateCursor();
     return true;
   }
@@ -338,6 +406,10 @@ export class CanvasNavigationController {
       ? this.spacePressed ? "grab" : "text"
       : "grabbing";
   }
+}
+
+function clientPoint(event: PointerEvent): Point {
+  return { x: event.clientX, y: event.clientY };
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {

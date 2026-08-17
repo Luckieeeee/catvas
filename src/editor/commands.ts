@@ -9,11 +9,47 @@ import {
   generateTextNodeId,
   insertTextNode,
   removeTextNode,
-} from "./model.js";
+} from "../document/model.js";
 
 export interface Command {
   do(state: EditorState): EditorState;
   undo(state: EditorState): EditorState;
+}
+
+class UpdateTextCommand implements Command {
+  private previous: TextNodeChanges | undefined;
+
+  constructor(
+    private readonly id: string,
+    private readonly changes: TextNodeChanges,
+  ) {
+    this.changes = { ...changes };
+  }
+
+  do(state: EditorState): EditorState {
+    const current = findTextNode(state, this.id);
+    if (current === undefined || this.changes.text === "") {
+      return state;
+    }
+    const next = editTextNode(state, this.id, this.changes);
+    if (next === state) {
+      return state;
+    }
+    if (this.previous === undefined) {
+      this.previous = {
+        ...(this.changes.x === undefined ? {} : { x: current.x }),
+        ...(this.changes.y === undefined ? {} : { y: current.y }),
+        ...(this.changes.text === undefined ? {} : { text: current.text }),
+      };
+    }
+    return next;
+  }
+
+  undo(state: EditorState): EditorState {
+    return this.previous === undefined
+      ? state
+      : editTextNode(state, this.id, this.previous);
+  }
 }
 
 export class AddTextCommand implements Command {
@@ -49,40 +85,16 @@ export class AddTextCommand implements Command {
   }
 }
 
-export class EditTextCommand implements Command {
-  private readonly id: string;
-  private readonly changes: TextNodeChanges;
-  private previous: TextNode | undefined;
-
+export class EditTextCommand extends UpdateTextCommand {
   constructor(id: string, changes: TextNodeChanges) {
-    this.id = id;
-    this.changes = { ...changes };
+    super(id, changes);
   }
+}
 
-  do(state: EditorState): EditorState {
-    const current = findTextNode(state, this.id);
-    if (current === undefined || this.changes.text === "") {
-      return state;
-    }
-    const next = editTextNode(state, this.id, this.changes);
-    if (next === state) {
-      return state;
-    }
-    if (this.previous === undefined) {
-      this.previous = { ...current };
-    }
-    return next;
-  }
-
-  undo(state: EditorState): EditorState {
-    if (this.previous === undefined) {
-      return state;
-    }
-    return editTextNode(state, this.id, {
-      x: this.previous.x,
-      y: this.previous.y,
-      text: this.previous.text,
-    });
+/** Moves one text node while leaving its content unchanged. */
+export class MoveTextCommand extends UpdateTextCommand {
+  constructor(id: string, x: number, y: number) {
+    super(id, { x, y });
   }
 }
 

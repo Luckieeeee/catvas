@@ -3,7 +3,7 @@ import {
   type EditorState,
   editorStatesEqual,
   validateDocument,
-} from "./model.js";
+} from "../document/model.js";
 
 export class CommandStack {
   private currentState: EditorState;

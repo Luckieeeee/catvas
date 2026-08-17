@@ -40,19 +40,19 @@ test("edits existing text and moves through undo and redo history", async ({ pag
   const { canvas, position } = await canvasCenter(page);
   await createLabel(page, "Alpha", position);
 
-  await canvas.click({ position: { x: position.x + 2, y: position.y + 2 } });
+  await canvas.dblclick({ position: { x: position.x + 2, y: position.y + 2 } });
   const editInput = page.getByRole("textbox", { name: "Edit canvas label" });
   await expect(editInput).toHaveValue("Alpha");
   await editInput.fill("Beta");
   await editInput.press("Enter");
 
   await page.getByRole("button", { name: "Undo" }).click();
-  await canvas.click({ position: { x: position.x + 2, y: position.y + 2 } });
+  await canvas.dblclick({ position: { x: position.x + 2, y: position.y + 2 } });
   await expect(editInput).toHaveValue("Alpha");
   await editInput.press("Escape");
 
   await page.getByRole("button", { name: "Redo" }).click();
-  await canvas.click({ position: { x: position.x + 2, y: position.y + 2 } });
+  await canvas.dblclick({ position: { x: position.x + 2, y: position.y + 2 } });
   await expect(editInput).toHaveValue("Beta");
   await editInput.fill("");
   await editInput.press("Enter");
@@ -112,7 +112,7 @@ test("pans the paper while Space is held and the mouse is dragged", async ({ pag
   await page.mouse.up();
   await page.keyboard.up("Space");
 
-  await canvas.click({
+  await canvas.dblclick({
     position: { x: position.x + delta.x + 2, y: position.y + delta.y + 2 },
   });
   await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Anchor");
@@ -146,7 +146,7 @@ test("zooms around the midpoint of a two-finger pinch", async ({ page }) => {
     dispatch("pointerup", 2, center.x + 100, center.y);
   }, position);
 
-  await canvas.click({ position: { x: position.x + 202, y: position.y + 2 } });
+  await canvas.dblclick({ position: { x: position.x + 202, y: position.y + 2 } });
   await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Pinch");
 });
 
@@ -166,6 +166,38 @@ test("zooms around a trackpad pinch anchor", async ({ page }) => {
     }));
   }, position);
 
-  await canvas.click({ position: { x: position.x + 202, y: position.y + 2 } });
+  await canvas.dblclick({ position: { x: position.x + 202, y: position.y + 2 } });
   await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Trackpad");
+});
+
+test("selects and drags a label as one undoable move", async ({ page }) => {
+  const { canvas, box, position } = await canvasCenter(page);
+  await createLabel(page, "Move me", position);
+
+  await canvas.click({ position: { x: position.x + 2, y: position.y + 2 } });
+  await expect(canvas).toHaveCSS("cursor", "move");
+
+  const start = { x: box.x + position.x + 2, y: box.y + position.y + 2 };
+  const delta = { x: 80, y: 40 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + delta.x, start.y + delta.y, { steps: 6 });
+  await page.mouse.up();
+
+  await canvas.dblclick({
+    position: { x: position.x + delta.x + 2, y: position.y + delta.y + 2 },
+  });
+  await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Move me");
+  await page.getByRole("textbox", { name: "Edit canvas label" }).press("Escape");
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await canvas.dblclick({ position: { x: position.x + 2, y: position.y + 2 } });
+  await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Move me");
+  await page.getByRole("textbox", { name: "Edit canvas label" }).press("Escape");
+
+  await page.getByRole("button", { name: "Redo" }).click();
+  await canvas.dblclick({
+    position: { x: position.x + delta.x + 2, y: position.y + delta.y + 2 },
+  });
+  await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Move me");
 });

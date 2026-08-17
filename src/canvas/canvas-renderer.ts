@@ -1,27 +1,22 @@
 import type {
   CanvasTextDocument,
-} from "./model.js";
+  TextNode,
+} from "../document/model.js";
 import type {
-  EditSession,
   TextCanvasEditor,
-} from "./editor-controller.js";
+} from "../editor/editor-controller.js";
 import { CanvasNavigationController } from "./canvas-navigation.js";
 import {
   computeFitTransform,
   isPointOnPage,
   resizeViewport,
   screenToWorld,
-  worldToScreen,
   zoomViewport,
   type CanvasTransform,
   type Point,
 } from "./geometry.js";
-import {
-  hitTestLabels,
-  LABEL_FONT,
-  LABEL_FONT_SIZE,
-  measureTextBounds,
-} from "./text-layout.js";
+import { objectTypeFor, textObject } from "../objects/text-object.js";
+import { ObjectInteractionController } from "../objects/object-interaction.js";
 
 export interface BackingStoreSize {
   readonly width: number;
@@ -37,13 +32,6 @@ export interface CanvasTextRendererOptions {
   readonly pageColor?: string;
   readonly boundaryColor?: string;
   readonly onChange?: (document: Readonly<CanvasTextDocument>) => void;
-}
-
-interface ActiveInput {
-  readonly element: HTMLInputElement;
-  readonly session: Readonly<EditSession>;
-  readonly eventController: AbortController;
-  composing: boolean;
 }
 
 export function computeBackingStoreSize(
@@ -83,10 +71,11 @@ export class CanvasTextRenderer {
   private readonly navigation: CanvasNavigationController;
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
+  private readonly interaction: ObjectInteractionController;
   private transform: CanvasTransform;
   private fitScale = 1;
   private hasSized = false;
-  private activeInput: ActiveInput | undefined;
+  private selectedNodeId: string | undefined;
   private destroyed = false;
 
   constructor(options: CanvasTextRendererOptions) {
@@ -107,19 +96,38 @@ export class CanvasTextRenderer {
     this.canvas.tabIndex = this.canvas.tabIndex < 0 ? 0 : this.canvas.tabIndex;
     this.canvas.setAttribute(
       "aria-label",
-      "Text canvas. Click to create or edit a label. Hold Space and drag to pan; pinch to zoom.",
+      "Text canvas. Click a label to select it, drag to move it, or double-click to edit it. Hold Space and drag to pan; pinch to zoom.",
     );
+    this.canvas.addEventListener("dblclick", this.handleDoubleClick, {
+      signal: this.eventController.signal,
+    });
 
     const page = this.controller.getSnapshot().page;
     this.transform = computeFitTransform(1, 1, page.width, page.height);
+    this.interaction = new ObjectInteractionController({
+      canvas: this.canvas,
+      context: this.context,
+      controller: this.controller,
+      inputParent: this.inputParent,
+      getTransform: () => this.transform,
+      clientToWorld: (clientX, clientY) => this.clientToWorld(clientX, clientY),
+      hitTest: (world) => this.hitTestAtWorldPoint(world),
+      setSelection: (id) => this.setSelection(id),
+      applySelectionCursor: () => this.applySelectionCursor(),
+      render: () => this.render(),
+    });
     this.unsubscribe = this.controller.subscribe((event) => {
       if (event.type === "edit-session-change") {
         if (event.reason === "begin") {
-          this.showInput(event.session);
+          if (event.session.kind === "edit") {
+            this.selectedNodeId = event.session.id;
+          }
+          this.interaction.showInput(event.session);
         } else {
-          this.finishActiveInput("remove");
+          this.interaction.finishInput("remove");
         }
       }
+      this.reconcileSelection(event.snapshot);
       this.render(event.snapshot);
       this.onChange?.(event.snapshot);
     });
@@ -130,13 +138,19 @@ export class CanvasTextRenderer {
       getFitScale: () => this.fitScale,
       setTransform: (transform) => this.setViewportTransform(transform),
       onActivate: ({ x, y }) => this.activateAtClientPoint(x, y),
-      onGestureStart: () => this.finishActiveInput("commit"),
+      onGestureStart: () => this.interaction.finishInput("commit"),
+      onInteractionStart: (point, pointerId) => this.interaction.beginDrag(point, pointerId),
+      onInteractionMove: (point, pointerId) => this.interaction.updateDrag(point, pointerId),
+      onInteractionEnd: (point, pointerId) => this.interaction.endDrag(point, pointerId),
+      onInteractionCancel: (pointerId) => this.interaction.cancelDrag(pointerId),
+      onHover: (point) => this.updateHoverCursor(point),
+      onHoverEnd: () => this.resetHoverCursor(),
     });
 
     const listenerOptions = { signal: this.eventController.signal };
     window.addEventListener("keydown", this.handleKeyDown, listenerOptions);
     window.addEventListener("resize", this.resize, listenerOptions);
-    window.addEventListener("scroll", this.positionInput, {
+    window.addEventListener("scroll", () => this.interaction.reposition(), {
       ...listenerOptions,
       capture: true,
     });
@@ -148,6 +162,17 @@ export class CanvasTextRenderer {
 
   getTransform(): CanvasTransform {
     return { ...this.transform };
+  }
+
+  getSelectedNodeId(): string | undefined {
+    return this.selectedNodeId;
+  }
+
+  selectTextNode(id: string | undefined): void {
+    if (id !== undefined && !this.controller.getSnapshot().nodes.some((node) => node.id === id)) {
+      throw new RangeError(`No text node exists with ID ${JSON.stringify(id)}`);
+    }
+    this.setSelection(id);
   }
 
   render(documentSnapshot = this.controller.getSnapshot()): void {
@@ -175,26 +200,24 @@ export class CanvasTextRenderer {
     this.context.lineWidth = 1 / scale;
     this.context.strokeRect(0, 0, pageWidth, pageHeight);
 
-    this.applyLabelStyle();
-    const editingId = this.activeInput?.session.kind === "edit"
-      ? this.activeInput.session.id
-      : undefined;
+    const editingId = this.interaction.getEditingNodeId();
     for (const node of documentSnapshot.nodes) {
       if (node.id === editingId) {
         continue;
       }
-      const bounds = measureTextBounds(this.context, node);
-      this.context.fillText(node.text, node.x, bounds.baseline);
+      const presented = this.interaction.presentNode(node);
+      objectTypeFor(presented).draw(this.context, presented);
     }
+    this.drawSelection(documentSnapshot);
   }
 
   undo(): void {
-    this.finishActiveInput("commit");
+    this.interaction.finishInput("commit");
     this.controller.undo();
   }
 
   redo(): void {
-    this.finishActiveInput("commit");
+    this.interaction.finishInput("commit");
     this.controller.redo();
   }
 
@@ -203,7 +226,7 @@ export class CanvasTextRenderer {
       return;
     }
     this.destroyed = true;
-    this.finishActiveInput("remove");
+    this.interaction.destroy();
     this.resizeObserver.disconnect();
     this.unsubscribe();
     this.navigation.destroy();
@@ -248,20 +271,37 @@ export class CanvasTextRenderer {
   };
 
   private activateAtClientPoint(clientX: number, clientY: number): void {
-    this.finishActiveInput("commit");
-    const local = this.clientToLocal(clientX, clientY);
-    const world = screenToWorld(local, this.transform);
+    this.interaction.finishInput("commit");
+    const world = this.clientToWorld(clientX, clientY);
     if (!isPointOnPage(world, this.transform)) {
       return;
     }
-    this.applyLabelStyle();
-    const hit = hitTestLabels(this.context, this.controller.getSnapshot().nodes, world);
+    const hit = this.hitTestAtWorldPoint(world);
     if (hit === undefined) {
+      this.setSelection(undefined);
       this.controller.beginCreate(world.x, world.y);
     } else {
-      this.controller.beginEdit(hit.id);
+      if (this.selectedNodeId === hit.id) {
+        this.controller.beginEdit(hit.id);
+      } else {
+        this.setSelection(hit.id);
+      }
     }
   }
+
+  private readonly handleDoubleClick = (event: MouseEvent): void => {
+    if (event.button !== 0) {
+      return;
+    }
+    const world = this.clientToWorld(event.clientX, event.clientY);
+    const hit = this.hitTestAtWorldPoint(world);
+    if (hit === undefined) {
+      return;
+    }
+    this.setSelection(hit.id);
+    this.controller.beginEdit(hit.id);
+    event.preventDefault();
+  };
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     const isMac = navigator.platform.toLowerCase().includes("mac");
@@ -270,17 +310,56 @@ export class CanvasTextRenderer {
       : event.ctrlKey;
     const key = event.key.toLowerCase();
     const supportedKey = isMac ? key === "z" : key === "z" || key === "y";
-    if (!modifier || event.altKey || !supportedKey) {
+    if (modifier && !event.altKey && supportedKey) {
+      const redo = !isMac && key === "y" || key === "z" && event.shiftKey;
+      event.preventDefault();
+      if (redo) {
+        this.redo();
+      } else {
+        this.undo();
+      }
       return;
     }
-    const redo = !isMac && key === "y" || key === "z" && event.shiftKey;
-    event.preventDefault();
-    if (redo) {
-      this.redo();
-    } else {
-      this.undo();
+    if (isEditableTarget(event.target) || modifier || event.altKey) {
+      return;
+    }
+    if (event.key === "Enter" && this.selectedNodeId !== undefined) {
+      event.preventDefault();
+      this.controller.beginEdit(this.selectedNodeId);
+    } else if (event.key === "Escape" && this.selectedNodeId !== undefined) {
+      event.preventDefault();
+      this.setSelection(undefined);
     }
   };
+
+  private updateHoverCursor(clientPoint: Point): void {
+    if (this.interaction.isBusy()) {
+      return;
+    }
+    const world = this.clientToWorld(clientPoint.x, clientPoint.y);
+    this.canvas.style.cursor = this.hitTestAtWorldPoint(world) === undefined ? "text" : "move";
+  }
+
+  private resetHoverCursor(): void {
+    if (!this.interaction.isDragging()) {
+      this.canvas.style.cursor = "text";
+    }
+  }
+
+  private hitTestAtWorldPoint(point: Point): TextNode | undefined {
+    const snapshot = this.controller.getSnapshot();
+    return textObject.hitTest(
+      this.context,
+      snapshot.nodes,
+      point,
+      this.selectedNodeId,
+      this.transform.scale,
+    );
+  }
+
+  private clientToWorld(clientX: number, clientY: number): Point {
+    return screenToWorld(this.clientToLocal(clientX, clientY), this.transform);
+  }
 
   private clientToLocal(clientX: number, clientY: number): Point {
     const rect = this.canvas.getBoundingClientRect();
@@ -294,130 +373,55 @@ export class CanvasTextRenderer {
 
   private refreshPresentation(): void {
     this.render();
-    this.positionInput();
+    this.interaction.reposition();
   }
 
-  private showInput(session: Readonly<EditSession>): void {
-    this.finishActiveInput("remove");
-    const element = document.createElement("input");
-    element.type = "text";
-    element.value = session.text;
-    element.className = "canvas-text-input";
-    element.setAttribute(
-      "aria-label",
-      session.kind === "create" ? "New canvas label" : "Edit canvas label",
-    );
-    Object.assign(element.style, {
-      position: "fixed",
-      zIndex: "2147483647",
-      margin: "0",
-      padding: "0",
-      border: "1px solid #2563eb",
-      borderRadius: "2px",
-      outline: "2px solid rgba(37, 99, 235, 0.22)",
-      background: "white",
-      color: "#111827",
-      fontFamily: "sans-serif",
-      fontWeight: "400",
-      textAlign: "left",
-      transformOrigin: "top left",
-      boxSizing: "content-box",
-    });
-    const eventController = new AbortController();
-    const active: ActiveInput = { element, session, eventController, composing: false };
-    this.activeInput = active;
-    const listenerOptions = { signal: eventController.signal };
-    element.addEventListener("input", this.sizeInput, listenerOptions);
-    element.addEventListener("keydown", this.handleInputKeyDown, listenerOptions);
-    element.addEventListener("blur", this.handleInputBlur, listenerOptions);
-    element.addEventListener("compositionstart", this.handleCompositionStart, listenerOptions);
-    element.addEventListener("compositionend", this.handleCompositionEnd, listenerOptions);
-    this.inputParent.append(element);
-    this.positionInput();
-    element.focus({ preventScroll: true });
-    element.select();
+  private setSelection(id: string | undefined): void {
+    if (this.selectedNodeId === id) {
+      return;
+    }
+    this.selectedNodeId = id;
+    this.applySelectionCursor();
+    this.render();
   }
 
-  private readonly handleInputKeyDown = (event: KeyboardEvent): void => {
-    const active = this.activeInput;
-    if (active === undefined || event.target !== active.element) {
-      return;
-    }
-    if (event.key === "Enter" && !event.isComposing && !active.composing) {
-      event.preventDefault();
-      this.finishActiveInput("commit");
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      this.finishActiveInput("cancel");
-    }
-  };
-
-  private readonly handleInputBlur = (event: FocusEvent): void => {
-    if (this.activeInput?.element === event.target) {
-      this.finishActiveInput("commit");
-    }
-  };
-
-  private readonly handleCompositionStart = (): void => {
-    if (this.activeInput !== undefined) {
-      this.activeInput.composing = true;
-    }
-  };
-
-  private readonly handleCompositionEnd = (): void => {
-    if (this.activeInput !== undefined) {
-      this.activeInput.composing = false;
-    }
-  };
-
-  private readonly sizeInput = (): void => {
-    const active = this.activeInput;
-    if (active === undefined) {
-      return;
-    }
-    this.applyLabelStyle();
-    const measured = this.context.measureText(active.element.value || " ").width;
-    active.element.style.width = `${Math.max(24, measured * this.transform.scale + 8)}px`;
-  };
-
-  private readonly positionInput = (): void => {
-    const active = this.activeInput;
-    if (active === undefined) {
-      return;
-    }
-    const rect = this.canvas.getBoundingClientRect();
-    const point = worldToScreen(active.session, this.transform);
-    active.element.style.left = `${rect.left + point.x}px`;
-    active.element.style.top = `${rect.top + point.y}px`;
-    active.element.style.fontSize = `${LABEL_FONT_SIZE * this.transform.scale}px`;
-    active.element.style.height = `${LABEL_FONT_SIZE * this.transform.scale}px`;
-    this.sizeInput();
-  };
-
-  private finishActiveInput(action: "commit" | "cancel" | "remove"): void {
-    const active = this.activeInput;
-    if (active === undefined) {
-      return;
-    }
-    this.activeInput = undefined;
-    active.eventController.abort();
-    active.element.remove();
-    if (action === "commit") {
-      this.controller.commitEdit(active.element.value);
-    } else if (action === "cancel") {
-      this.controller.cancelEdit();
+  private reconcileSelection(snapshot: Readonly<CanvasTextDocument>): void {
+    if (
+      this.selectedNodeId !== undefined &&
+      !snapshot.nodes.some((node) => node.id === this.selectedNodeId)
+    ) {
+      this.selectedNodeId = undefined;
+      this.interaction.clearDrag();
+      this.applySelectionCursor();
     }
   }
 
-  private applyLabelStyle(): void {
-    this.context.font = LABEL_FONT;
-    this.context.fontKerning = "normal";
-    this.context.textAlign = "left";
-    this.context.textBaseline = "alphabetic";
-    this.context.fillStyle = "#111827";
+  private applySelectionCursor(): void {
+    this.canvas.style.cursor = this.selectedNodeId === undefined ? "text" : "move";
+  }
+
+  private drawSelection(snapshot: Readonly<CanvasTextDocument>): void {
+    if (this.selectedNodeId === undefined) {
+      return;
+    }
+    if (this.interaction.getEditingNodeId() === this.selectedNodeId) {
+      return;
+    }
+    const selected = snapshot.nodes.find((node) => node.id === this.selectedNodeId);
+    if (selected === undefined) {
+      return;
+    }
+    const presented = this.interaction.presentNode(selected);
+    objectTypeFor(presented).drawSelection(this.context, presented, this.transform.scale);
   }
 }
 
 function getDevicePixelRatio(): number {
   return Math.max(1, Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1);
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLElement && target.isContentEditable;
 }

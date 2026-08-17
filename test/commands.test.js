@@ -5,6 +5,7 @@ import {
   AddTextCommand,
   CommandStack,
   EditTextCommand,
+  MoveTextCommand,
   RemoveTextCommand,
   createDocument,
   createEditorState,
@@ -41,6 +42,16 @@ test("edit undo restores exact node data and redo reapplies all changes", () => 
   assert.deepEqual(stack.redo(), edited);
 });
 
+test("move is one reversible command and preserves text", () => {
+  const initial = stateWith(textNode("a", "stationary words", 1, 2));
+  const stack = new CommandStack(initial);
+
+  const moved = stack.execute(new MoveTextCommand("a", 50, 60));
+  assert.deepEqual(findTextNode(moved, "a"), textNode("a", "stationary words", 50, 60));
+  assert.deepEqual(stack.undo(), initial);
+  assert.deepEqual(stack.redo(), moved);
+});
+
 test("remove undo restores exact node and list position; redo removes it again", () => {
   const initial = stateWith(
     textNode("a", "first"),
@@ -61,6 +72,8 @@ test("empty new text and other no-op commands are not recorded", () => {
 
   assert.equal(stack.execute(new AddTextCommand({ x: 0, y: 0, text: "" })), initial);
   assert.equal(stack.execute(new EditTextCommand("a", { text: "same" })), initial);
+  assert.equal(stack.execute(new MoveTextCommand("a", 10, 20)), initial);
+  assert.equal(stack.execute(new MoveTextCommand("missing", 10, 20)), initial);
   assert.equal(stack.execute(new EditTextCommand("missing", { text: "value" })), initial);
   assert.equal(stack.execute(new RemoveTextCommand("missing")), initial);
   assert.equal(stack.canUndo(), false);

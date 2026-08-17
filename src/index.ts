@@ -1,7 +1,7 @@
-export * from "./model.js";
-export * from "./commands.js";
-export * from "./command-stack.js";
-export * from "./editor-controller.js";
+export * from "./document/model.js";
+export * from "./editor/commands.js";
+export * from "./editor/command-stack.js";
+export * from "./editor/editor-controller.js";
 export {
   computeFitTransform,
   constrainViewportToPage,
@@ -16,6 +16,8 @@ export {
   type CanvasTransform,
   type Point,
   type WorldBounds,
-} from "./geometry.js";
-export * from "./text-layout.js";
-export * from "./canvas-renderer.js";
+} from "./canvas/geometry.js";
+export * from "./objects/text-layout.js";
+export * from "./objects/text-object.js";
+export * from "./objects/object-interaction.js";
+export * from "./canvas/canvas-renderer.js";

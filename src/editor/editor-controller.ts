@@ -12,7 +12,7 @@ import {
   createEditorState,
   findTextNode,
   validateDocument,
-} from "./model.js";
+} from "../document/model.js";
 
 export interface CreateEditSession {
   readonly kind: "create";
