@@ -6,6 +6,7 @@ import {
   CommandStack,
   EditTextCommand,
   MoveTextCommand,
+  ScaleTextCommand,
   RemoveTextCommand,
   createDocument,
   createEditorState,
@@ -50,6 +51,19 @@ test("move is one reversible command and preserves text", () => {
   assert.deepEqual(findTextNode(moved, "a"), textNode("a", "stationary words", 50, 60));
   assert.deepEqual(stack.undo(), initial);
   assert.deepEqual(stack.redo(), moved);
+});
+
+test("scale is one reversible command and preserves position and text", () => {
+  const initial = stateWith(textNode("a", "resize me", 1, 2));
+  const stack = new CommandStack(initial);
+
+  const scaled = stack.execute(new ScaleTextCommand("a", 2.5));
+  assert.deepEqual(findTextNode(scaled, "a"), {
+    ...textNode("a", "resize me", 1, 2),
+    scale: 2.5,
+  });
+  assert.deepEqual(stack.undo(), initial);
+  assert.deepEqual(stack.redo(), scaled);
 });
 
 test("remove undo restores exact node and list position; redo removes it again", () => {

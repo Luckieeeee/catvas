@@ -13,6 +13,8 @@ export interface TextNode {
   readonly x: number;
   readonly y: number;
   readonly text: string;
+  /** Uniform text scale. Omitted values are treated as 1 for older documents. */
+  readonly scale?: number;
 }
 
 export interface CanvasTextDocument {
@@ -31,9 +33,16 @@ export interface NewTextNode {
   readonly x: number;
   readonly y: number;
   readonly text: string;
+  readonly scale?: number;
 }
 
-export type TextNodeChanges = Partial<Pick<TextNode, "x" | "y" | "text">>;
+export type TextNodeChanges = Partial<Pick<TextNode, "x" | "y" | "text">> & {
+  /** `undefined` removes a stored scale and restores the default value of 1. */
+  readonly scale?: number | undefined;
+};
+
+export const MIN_TEXT_SCALE = 0.25;
+export const MAX_TEXT_SCALE = 8;
 
 export class DocumentValidationError extends Error {
   readonly path: string;
@@ -102,6 +111,14 @@ export function validateDocument(value: unknown): asserts value is CanvasTextDoc
     validateCoordinate(node.y, "y", PAGE_HEIGHT, path);
     if (typeof node.text !== "string" || node.text.length === 0) {
       fail(`${path}.text`, "must be a non-empty string");
+    }
+    if (node.scale !== undefined) {
+      if (typeof node.scale !== "number" || !Number.isFinite(node.scale)) {
+        fail(`${path}.scale`, "must be a finite number");
+      }
+      if (node.scale < MIN_TEXT_SCALE || node.scale > MAX_TEXT_SCALE) {
+        fail(`${path}.scale`, `must be between ${MIN_TEXT_SCALE} and ${MAX_TEXT_SCALE}`);
+      }
     }
   }
 }
@@ -183,7 +200,14 @@ export function editTextNode(
   if (previous === undefined) {
     return state;
   }
-  const updated: TextNode = { ...previous, ...changes };
+  const updatedValue: Omit<TextNode, "scale"> & { scale?: number | undefined } = {
+    ...previous,
+    ...changes,
+  };
+  if ("scale" in changes && changes.scale === undefined) {
+    delete updatedValue.scale;
+  }
+  const updated = updatedValue as TextNode;
   validateTextNode(updated);
   if (textNodesEqual(previous, updated)) {
     return state;
@@ -247,7 +271,8 @@ function copyTextNode(node: TextNode): TextNode {
 }
 
 function textNodesEqual(a: TextNode, b: TextNode): boolean {
-  return a.id === b.id && a.type === b.type && a.x === b.x && a.y === b.y && a.text === b.text;
+  return a.id === b.id && a.type === b.type && a.x === b.x && a.y === b.y &&
+    a.text === b.text && (a.scale ?? 1) === (b.scale ?? 1);
 }
 
 function validateCoordinate(value: unknown, name: string, maximum: number, path: string): void {

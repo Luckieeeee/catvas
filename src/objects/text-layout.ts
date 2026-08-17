@@ -14,19 +14,20 @@ export interface TextBounds {
 
 export function measureTextBounds(
   context: Pick<CanvasRenderingContext2D, "measureText">,
-  node: Pick<TextNode, "x" | "y" | "text">,
+  node: Pick<TextNode, "x" | "y" | "text" | "scale">,
 ): TextBounds {
   const metrics = context.measureText(node.text);
+  const scale = node.scale ?? 1;
   const ascent = finiteMetric(metrics.actualBoundingBoxAscent, LABEL_FONT_SIZE * 0.8);
   const descent = finiteMetric(metrics.actualBoundingBoxDescent, LABEL_FONT_SIZE * 0.2);
   const leftBearing = finiteMetric(metrics.actualBoundingBoxLeft, 0);
   const rightBearing = finiteMetric(metrics.actualBoundingBoxRight, metrics.width);
   return {
-    left: node.x - leftBearing,
+    left: node.x - leftBearing * scale,
     top: node.y,
-    right: node.x + rightBearing,
-    bottom: node.y + ascent + descent,
-    baseline: node.y + ascent,
+    right: node.x + rightBearing * scale,
+    bottom: node.y + (ascent + descent) * scale,
+    baseline: node.y + ascent * scale,
   };
 }
 

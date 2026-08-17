@@ -98,7 +98,7 @@ export class CanvasTextRenderer {
     this.canvas.tabIndex = this.canvas.tabIndex < 0 ? 0 : this.canvas.tabIndex;
     this.canvas.setAttribute(
       "aria-label",
-      "Text canvas. Click a label to select it, drag to move it, or double-click to edit it. Hold Space and drag to pan; pinch to zoom.",
+      "Text canvas. Click a label to select it, drag to move it, drag its bottom-right handle to resize it, or double-click to edit it. Hold Space and drag to pan; pinch to zoom.",
     );
     this.canvas.addEventListener("dblclick", this.handleDoubleClick, {
       signal: this.eventController.signal,
@@ -113,6 +113,7 @@ export class CanvasTextRenderer {
       getTransform: () => this.transform,
       clientToWorld: (clientX, clientY) => this.clientToWorld(clientX, clientY),
       hitTest: (world) => this.hitTestAtWorldPoint(world),
+      hitTestResizeHandle: (world) => this.hitTestResizeHandleAtWorldPoint(world),
       setSelection: (id) => this.setSelection(id),
       applySelectionCursor: () => this.applySelectionCursor(),
       render: () => this.render(),
@@ -296,6 +297,10 @@ export class CanvasTextRenderer {
       return;
     }
     const world = this.clientToWorld(event.clientX, event.clientY);
+    if (this.hitTestResizeHandleAtWorldPoint(world) !== undefined) {
+      event.preventDefault();
+      return;
+    }
     const hit = this.hitTestAtWorldPoint(world);
     if (hit === undefined) {
       return;
@@ -339,7 +344,9 @@ export class CanvasTextRenderer {
       return;
     }
     const world = this.clientToWorld(clientPoint.x, clientPoint.y);
-    this.canvas.style.cursor = this.hitTestAtWorldPoint(world) === undefined ? "text" : "move";
+    this.canvas.style.cursor = this.hitTestResizeHandleAtWorldPoint(world) !== undefined
+      ? "nwse-resize"
+      : this.hitTestAtWorldPoint(world) === undefined ? "text" : "move";
   }
 
   private resetHoverCursor(): void {
@@ -356,6 +363,20 @@ export class CanvasTextRenderer {
       this.selectedNodeId,
       this.transform.scale,
     );
+  }
+
+  private hitTestResizeHandleAtWorldPoint(point: Point): TextNode | undefined {
+    if (this.selectedNodeId === undefined) {
+      return undefined;
+    }
+    const selected = this.cachedSnapshot.nodes.find((node) => node.id === this.selectedNodeId);
+    return selected !== undefined && objectTypeFor(selected).hitResizeHandle(
+      selected,
+      point,
+      this.transform.scale,
+    )
+      ? selected
+      : undefined;
   }
 
   private clientToWorld(clientX: number, clientY: number): Point {

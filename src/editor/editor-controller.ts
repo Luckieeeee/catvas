@@ -27,6 +27,7 @@ export interface ExistingEditSession {
   readonly x: number;
   readonly y: number;
   readonly text: string;
+  readonly scale?: number;
 }
 
 /** The initial values a renderer should present for an active editing session. */
@@ -352,7 +353,14 @@ export function createTextCanvasEditor(initialDocument?: unknown): TextCanvasEdi
 }
 
 function sessionFromNode(node: TextNode): ExistingEditSession {
-  return { kind: "edit", id: node.id, x: node.x, y: node.y, text: node.text };
+  return {
+    kind: "edit",
+    id: node.id,
+    x: node.x,
+    y: node.y,
+    text: node.text,
+    ...(node.scale === undefined ? {} : { scale: node.scale }),
+  };
 }
 
 function editCommand(session: EditSession, text: string): Command | undefined {

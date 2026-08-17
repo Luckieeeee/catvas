@@ -310,3 +310,65 @@ test("selects and drags a label as one undoable move", async ({ page }) => {
   });
   await expect(page.getByRole("textbox", { name: "Edit canvas label" })).toHaveValue("Move me");
 });
+
+test("resizes a selected label from its handle as one undoable command", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const {
+      CanvasTextRenderer,
+      EditorController,
+      textObject,
+      worldToScreen,
+    } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "500px";
+    canvas.style.height = "400px";
+    document.body.append(canvas);
+
+    const controller = new EditorController({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [{ id: "resizable", type: "text", x: 1500, y: 1800, text: "Resize me" }],
+    });
+    const renderer = new CanvasTextRenderer({ canvas, controller });
+    renderer.selectTextNode("resizable");
+
+    const transform = renderer.getTransform();
+    const node = controller.getSnapshot().nodes[0];
+    const bounds = textObject.measureBox(node, transform.scale);
+    const startWorld = { x: bounds.right, y: bounds.bottom };
+    const endWorld = {
+      x: node.x + (startWorld.x - node.x) * 2,
+      y: node.y + (startWorld.y - node.y) * 2,
+    };
+    const rect = canvas.getBoundingClientRect();
+    const dispatch = (type, point) => {
+      const screen = worldToScreen(point, transform);
+      canvas.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 41,
+        pointerType: "mouse",
+        button: 0,
+        clientX: rect.left + screen.x,
+        clientY: rect.top + screen.y,
+      }));
+    };
+    dispatch("pointerdown", startWorld);
+    dispatch("pointermove", endWorld);
+    dispatch("pointerup", endWorld);
+    const scaled = controller.toJSON().nodes[0].scale;
+    renderer.undo();
+    const undone = controller.toJSON().nodes[0].scale;
+    renderer.redo();
+    const redone = controller.toJSON().nodes[0].scale;
+
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return { scaled, undone: undone ?? 1, redone };
+  });
+
+  expect(result.scaled).toBeCloseTo(2, 5);
+  expect(result.undone).toBe(1);
+  expect(result.redone).toBeCloseTo(2, 5);
+});

@@ -70,10 +70,13 @@ Labels render in document order as normal-weight, left-aligned `64px sans-serif`
 ascent converts each stored top-left position to a Canvas baseline. Mouse-wheel and
 trackpad scrolling pan the viewport. Pointer hit testing uses measured bounds in reverse
 document order. Click a label to select it, drag the selection to move it, and
-double-click it (or press Enter while selected) to edit it.
+double-click it (or press Enter while selected) to edit it. A selected label also shows
+a bottom-right resize handle; drag it to scale the label uniformly from its top-left
+anchor.
 Create, selection, and edit states share the same textbox geometry and visual treatment.
 Selection is renderer-only state and is not serialized. A drag is previewed live and
 committed as one `MoveTextCommand` on pointer-up, so the entire move is one undo/redo step.
+Resize previews are likewise committed as one `ScaleTextCommand` on pointer-up.
 
 `CanvasNavigationController` owns the DOM gesture lifecycle and reports viewport changes
 back to `CanvasTextRenderer`, keeping pointer movement separate from drawing and text input.
@@ -162,6 +165,15 @@ interface CanvasTextDocument {
   readonly page: { readonly width: 4096; readonly height: 4096 };
   readonly nodes: readonly TextNode[];
 }
+
+interface TextNode {
+  readonly id: string;
+  readonly type: "text";
+  readonly x: number;
+  readonly y: number;
+  readonly text: string;
+  readonly scale?: number; // Defaults to 1 for existing documents.
+}
 ```
 
 Documents accept only text nodes with unique, non-empty IDs, non-empty text, and finite
@@ -171,7 +183,8 @@ round-trip without loss.
 
 `AddTextCommand` ignores empty text. `EditTextCommand` also treats an empty replacement as
 a no-op; use `RemoveTextCommand` when clearing an existing node. `MoveTextCommand` changes
-only a node's coordinates and restores the original coordinates on undo. Command history
+only a node's coordinates and restores the original coordinates on undo. `ScaleTextCommand`
+changes only its uniform scale and supports the same undo/redo behavior. Command history
 belongs to `CommandStack` and is never part of a serialized document.
 
 ## Development
@@ -189,7 +202,7 @@ history policy.
 
 ## Limitations
 
-- Labels use one fixed font, size, weight, color, and single-line style.
+- Labels use one font, weight, color, and single-line style; each label can be uniformly scaled.
 - Exact glyph bounds and fallback behavior depend on browser font metrics.
 - The canvas has an accessible name and the native input is accessible while editing,
   but existing canvas labels have only partial screen-reader accessibility.

@@ -75,6 +75,17 @@ test("invalid and non-finite coordinates are rejected", () => {
   }
 });
 
+test("text scale is optional for older documents and validated when present", () => {
+  assert.doesNotThrow(() => validateDocument(createDocument([node()])));
+  assert.equal(createDocument([node({ scale: 2 })]).nodes[0].scale, 2);
+  for (const scale of [0, 0.1, 9, Number.NaN, Number.POSITIVE_INFINITY, "2"]) {
+    assert.throws(
+      () => validateDocument({ ...createDocument(), nodes: [node({ scale })] }),
+      DocumentValidationError,
+    );
+  }
+});
+
 test("duplicate IDs are rejected", () => {
   assert.throws(
     () => validateDocument({

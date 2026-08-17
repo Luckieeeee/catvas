@@ -17,6 +17,7 @@ export const TEXT_BOX_BORDER_COLOR = "#2563eb";
 export const TEXT_BOX_OUTLINE_COLOR = "rgba(37, 99, 235, 0.22)";
 export const TEXT_BOX_BACKGROUND_COLOR = "#ffffff";
 export const LABEL_TEXT_COLOR = "#111827";
+export const TEXT_RESIZE_HANDLE_SIZE_SCREEN = 10;
 
 export interface ObjectBox {
   readonly left: number;
@@ -31,7 +32,7 @@ export interface CanvasObjectType {
   applyStyle(context: CanvasRenderingContext2D): void;
   draw(context: CanvasRenderingContext2D, node: Readonly<TextNode>): void;
   measureBox(
-    node: Pick<TextNode, "x" | "y" | "text">,
+    node: Pick<TextNode, "x" | "y" | "text" | "scale">,
     scale: number,
   ): ObjectBox;
   drawSelection(context: CanvasRenderingContext2D, node: Readonly<TextNode>, scale: number): void;
@@ -42,6 +43,7 @@ export interface CanvasObjectType {
     scale: number,
   ): TextNode | undefined;
   createMoveCommand(id: string, x: number, y: number): Command;
+  hitResizeHandle(node: Readonly<TextNode>, point: Point, scale: number): boolean;
 }
 
 export const textObject: CanvasObjectType = {
@@ -56,9 +58,14 @@ export const textObject: CanvasObjectType = {
   },
 
   draw(context, node) {
+    const scale = node.scale ?? 1;
+    context.save();
+    context.translate(node.x, node.y);
+    context.scale(scale, scale);
     this.applyStyle(context);
-    const bounds = measureTextBounds(context, node);
-    context.fillText(node.text, node.x, bounds.baseline);
+    const bounds = measureTextBounds(context, { x: 0, y: 0, text: node.text });
+    context.fillText(node.text, 0, bounds.baseline);
+    context.restore();
   },
 
   measureBox(node, scale) {
@@ -66,12 +73,13 @@ export const textObject: CanvasObjectType = {
     const border = TEXT_BOX_BORDER_SCREEN / scale;
     const padding = TEXT_BOX_PADDING_SCREEN / scale;
     const measured = context.measureText(node.text || " ").width;
-    const contentWidth = Math.max(TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN / scale, measured);
+    const objectScale = node.scale ?? 1;
+    const contentWidth = Math.max(TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN / scale, measured * objectScale);
     return {
       left: node.x - padding - border,
       top: node.y - padding - border,
       right: node.x + contentWidth + padding + border,
-      bottom: node.y + LABEL_FONT_SIZE + padding + border,
+      bottom: node.y + LABEL_FONT_SIZE * objectScale + padding + border,
       contentWidth,
     };
   },
@@ -97,6 +105,22 @@ export const textObject: CanvasObjectType = {
     context.lineWidth = TEXT_BOX_BORDER_SCREEN / scale;
     context.stroke();
     this.draw(context, node);
+    const handleSize = TEXT_RESIZE_HANDLE_SIZE_SCREEN / scale;
+    context.fillStyle = TEXT_BOX_BACKGROUND_COLOR;
+    context.fillRect(
+      bounds.right - handleSize / 2,
+      bounds.bottom - handleSize / 2,
+      handleSize,
+      handleSize,
+    );
+    context.strokeStyle = TEXT_BOX_BORDER_COLOR;
+    context.lineWidth = TEXT_BOX_BORDER_SCREEN / scale;
+    context.strokeRect(
+      bounds.right - handleSize / 2,
+      bounds.bottom - handleSize / 2,
+      handleSize,
+      handleSize,
+    );
     context.restore();
   },
 
@@ -123,6 +147,13 @@ export const textObject: CanvasObjectType = {
   createMoveCommand(id, x, y) {
     return new MoveTextCommand(id, x, y);
   },
+
+  hitResizeHandle(node, point, scale) {
+    const bounds = this.measureBox(node, scale);
+    const hitSize = Math.max(TEXT_RESIZE_HANDLE_SIZE_SCREEN, 16) / scale;
+    return Math.abs(point.x - bounds.right) <= hitSize / 2 &&
+      Math.abs(point.y - bounds.bottom) <= hitSize / 2;
+  },
 };
 
 export const OBJECT_TYPES: Record<TextNode["type"], CanvasObjectType> = {
@@ -146,4 +177,3 @@ function getMeasurementContext(): CanvasRenderingContext2D {
   }
   return measurementContext;
 }
-

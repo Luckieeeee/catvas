@@ -1,5 +1,7 @@
 import type { EditSession, TextCanvasEditor } from "../editor/editor-controller.js";
 import type { TextNode } from "../document/model.js";
+import { MAX_TEXT_SCALE, MIN_TEXT_SCALE } from "../document/model.js";
+import { ScaleTextCommand } from "../editor/commands.js";
 import {
   isPointOnPage,
   worldToScreen,
@@ -28,6 +30,7 @@ export interface ObjectInteractionHost {
   getTransform(): CanvasTransform;
   clientToWorld(clientX: number, clientY: number): Point;
   hitTest(world: Point): TextNode | undefined;
+  hitTestResizeHandle(world: Point): TextNode | undefined;
   setSelection(id: string | undefined): void;
   applySelectionCursor(): void;
   render(): void;
@@ -36,16 +39,31 @@ export interface ObjectInteractionHost {
 /** How an active inline edit should be resolved when it ends. */
 export type FinishInputAction = "commit" | "cancel" | "remove";
 
-/** An object being dragged across the page, tracked in world coordinates. */
-interface ObjectDrag {
+interface ActiveDrag {
   readonly id: string;
   readonly pointerId: number;
   readonly startClient: Point;
+  moved: boolean;
+}
+
+/** An object being dragged across the page, tracked in world coordinates. */
+interface ObjectDrag extends ActiveDrag {
+  readonly kind: "move";
   readonly startWorld: Point;
   readonly startNode: Point;
   currentNode: Point;
-  moved: boolean;
 }
+
+/** A selected text object being uniformly resized from its bottom-right handle. */
+interface ObjectResize extends ActiveDrag {
+  readonly kind: "resize";
+  readonly anchor: Point;
+  readonly startDistance: number;
+  readonly startScale: number;
+  currentScale: number;
+}
+
+type Drag = ObjectDrag | ObjectResize;
 
 interface ActiveInput {
   readonly element: HTMLInputElement;
@@ -70,7 +88,7 @@ export class ObjectInteractionController {
   private readonly canvas: HTMLCanvasElement;
   private readonly controller: TextCanvasEditor;
   private readonly inputParent: HTMLElement;
-  private drag: ObjectDrag | undefined;
+  private drag: Drag | undefined;
   private activeInput: ActiveInput | undefined;
 
   constructor(host: ObjectInteractionHost) {
@@ -97,9 +115,12 @@ export class ObjectInteractionController {
   /** Applies any in-progress drag offset to a node so it renders under the pointer. */
   presentNode(node: Readonly<TextNode>): Readonly<TextNode> {
     const drag = this.drag;
-    return drag?.id === node.id
+    if (drag?.id !== node.id) {
+      return node;
+    }
+    return drag.kind === "move"
       ? { ...node, x: drag.currentNode.x, y: drag.currentNode.y }
-      : node;
+      : { ...node, scale: drag.currentScale };
   }
 
   destroy(): void {
@@ -115,12 +136,31 @@ export class ObjectInteractionController {
     if (!isPointOnPage(world, this.host.getTransform())) {
       return false;
     }
+    const resizeHit = this.host.hitTestResizeHandle(world);
+    if (resizeHit !== undefined) {
+      const anchor = { x: resizeHit.x, y: resizeHit.y };
+      const startScale = textScale(resizeHit);
+      this.drag = {
+        kind: "resize",
+        id: resizeHit.id,
+        pointerId,
+        startClient: clientPoint,
+        anchor,
+        startDistance: Math.max(1, Math.hypot(world.x - anchor.x, world.y - anchor.y)),
+        startScale,
+        currentScale: startScale,
+        moved: false,
+      };
+      this.canvas.style.cursor = "nwse-resize";
+      return true;
+    }
     const hit = this.host.hitTest(world);
     if (hit === undefined) {
       return false;
     }
     this.host.setSelection(hit.id);
     this.drag = {
+      kind: "move",
       id: hit.id,
       pointerId,
       startClient: clientPoint,
@@ -144,30 +184,43 @@ export class ObjectInteractionController {
       return;
     }
     drag.moved = true;
-    const transform = this.host.getTransform();
     const world = this.host.clientToWorld(clientPoint.x, clientPoint.y);
-    drag.currentNode = {
-      x: clamp(drag.startNode.x + world.x - drag.startWorld.x, 0, transform.pageWidth),
-      y: clamp(drag.startNode.y + world.y - drag.startWorld.y, 0, transform.pageHeight),
-    };
-    this.canvas.style.cursor = "grabbing";
+    if (drag.kind === "resize") {
+      const distance = Math.hypot(world.x - drag.anchor.x, world.y - drag.anchor.y);
+      drag.currentScale = clamp(
+        drag.startScale * distance / drag.startDistance,
+        MIN_TEXT_SCALE,
+        MAX_TEXT_SCALE,
+      );
+      this.canvas.style.cursor = "nwse-resize";
+    } else {
+      const transform = this.host.getTransform();
+      drag.currentNode = {
+        x: clamp(drag.startNode.x + world.x - drag.startWorld.x, 0, transform.pageWidth),
+        y: clamp(drag.startNode.y + world.y - drag.startWorld.y, 0, transform.pageHeight),
+      };
+      this.canvas.style.cursor = "grabbing";
+    }
     this.host.render();
   }
 
   endDrag(clientPoint: Point, pointerId: number): void {
-    const drag = this.drag;
-    if (drag === undefined || drag.pointerId !== pointerId) {
+    this.updateDrag(clientPoint, pointerId);
+    const drag = this.releaseDrag(pointerId);
+    if (drag === undefined) {
       return;
     }
-    this.updateDrag(clientPoint, pointerId);
-    this.drag = undefined;
-    this.canvas.style.cursor = "move";
     if (drag.moved) {
       const node = this.controller.getSnapshot().nodes.find((candidate) => candidate.id === drag.id);
       if (node !== undefined) {
-        this.controller.execute(
-          objectTypeFor(node).createMoveCommand(drag.id, drag.currentNode.x, drag.currentNode.y),
-        );
+        const command = drag.kind === "resize"
+          ? new ScaleTextCommand(drag.id, drag.currentScale)
+          : objectTypeFor(node).createMoveCommand(
+            drag.id,
+            drag.currentNode.x,
+            drag.currentNode.y,
+          );
+        this.controller.execute(command);
       }
     } else {
       this.host.render();
@@ -175,12 +228,20 @@ export class ObjectInteractionController {
   }
 
   cancelDrag(pointerId: number): void {
-    if (this.drag?.pointerId !== pointerId) {
+    if (this.releaseDrag(pointerId) === undefined) {
       return;
     }
-    this.drag = undefined;
-    this.host.applySelectionCursor();
     this.host.render();
+  }
+
+  private releaseDrag(pointerId: number): Drag | undefined {
+    const drag = this.drag;
+    if (drag === undefined || drag.pointerId !== pointerId) {
+      return undefined;
+    }
+    this.clearDrag();
+    this.host.applySelectionCursor();
+    return drag;
   }
 
   /** Silently discards drag state, e.g. when the dragged object is removed. */
@@ -220,11 +281,11 @@ export class ObjectInteractionController {
     const active: ActiveInput = { element, session, eventController, composing: false };
     this.activeInput = active;
     const listenerOptions = { signal: eventController.signal };
-    element.addEventListener("input", this.sizeInput, listenerOptions);
+    element.addEventListener("input", this.refreshInput, listenerOptions);
     element.addEventListener("keydown", this.handleInputKeyDown, listenerOptions);
     element.addEventListener("blur", this.handleInputBlur, listenerOptions);
-    element.addEventListener("compositionstart", this.handleCompositionStart, listenerOptions);
-    element.addEventListener("compositionend", this.handleCompositionEnd, listenerOptions);
+    element.addEventListener("compositionstart", this.handleComposition, listenerOptions);
+    element.addEventListener("compositionend", this.handleComposition, listenerOptions);
     this.inputParent.append(element);
     this.reposition();
     element.focus({ preventScroll: true });
@@ -233,6 +294,10 @@ export class ObjectInteractionController {
 
   /** Repositions the inline editor after the viewport or page scroll changes. */
   reposition(): void {
+    this.refreshInput();
+  }
+
+  private readonly refreshInput = (): void => {
     const active = this.activeInput;
     if (active === undefined) {
       return;
@@ -246,10 +311,15 @@ export class ObjectInteractionController {
     active.element.style.top = `${
       rect.top + point.y - TEXT_BOX_PADDING_SCREEN - TEXT_BOX_BORDER_SCREEN
     }px`;
-    active.element.style.fontSize = `${LABEL_FONT_SIZE * transform.scale}px`;
-    active.element.style.height = `${LABEL_FONT_SIZE * transform.scale}px`;
-    this.sizeInput();
-  }
+    const objectScale = textScale(active.session);
+    active.element.style.fontSize = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
+    active.element.style.height = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
+    const bounds = textObject.measureBox(
+      { ...active.session, text: active.element.value },
+      transform.scale,
+    );
+    active.element.style.width = `${bounds.contentWidth * transform.scale}px`;
+  };
 
   finishInput(action: FinishInputAction): void {
     const active = this.activeInput;
@@ -286,30 +356,16 @@ export class ObjectInteractionController {
     }
   };
 
-  private readonly handleCompositionStart = (): void => {
-    if (this.activeInput !== undefined) {
-      this.activeInput.composing = true;
-    }
-  };
-
-  private readonly handleCompositionEnd = (): void => {
-    if (this.activeInput !== undefined) {
-      this.activeInput.composing = false;
-    }
-  };
-
-  private readonly sizeInput = (): void => {
+  private readonly handleComposition = (event: CompositionEvent): void => {
     const active = this.activeInput;
-    if (active === undefined) {
-      return;
+    if (active !== undefined && event.target === active.element) {
+      active.composing = event.type === "compositionstart";
     }
-    const transform = this.host.getTransform();
-    const bounds = textObject.measureBox(
-      { x: active.session.x, y: active.session.y, text: active.element.value },
-      transform.scale,
-    );
-    active.element.style.width = `${bounds.contentWidth * transform.scale}px`;
   };
+}
+
+function textScale(value: Readonly<TextNode | EditSession>): number {
+  return "scale" in value ? value.scale ?? 1 : 1;
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

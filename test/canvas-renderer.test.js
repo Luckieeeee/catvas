@@ -58,6 +58,19 @@ test("measured ascent converts stored top-left y to a canvas baseline", () => {
   });
 });
 
+test("text bounds scale uniformly from the stored top-left anchor", () => {
+  assert.deepEqual(measureTextBounds(
+    fakeContext,
+    { x: 100, y: 200, text: "abc", scale: 2 },
+  ), {
+    left: 96,
+    top: 200,
+    right: 288,
+    bottom: 328,
+    baseline: 296,
+  });
+});
+
 test("overlapping labels hit-test in reverse document render order", () => {
   const nodes = [
     { id: "bottom", type: "text", x: 100, y: 100, text: "bottom" },

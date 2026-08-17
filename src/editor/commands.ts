@@ -40,6 +40,7 @@ class UpdateTextCommand implements Command {
         ...(this.changes.x === undefined ? {} : { x: current.x }),
         ...(this.changes.y === undefined ? {} : { y: current.y }),
         ...(this.changes.text === undefined ? {} : { text: current.text }),
+        ...("scale" in this.changes ? { scale: current.scale } : {}),
       };
     }
     return next;
@@ -75,6 +76,9 @@ export class AddTextCommand implements Command {
         x: this.input.x,
         y: this.input.y,
         text: this.input.text,
+        ...(this.input.scale === undefined || this.input.scale === 1
+          ? {}
+          : { scale: this.input.scale }),
       };
     }
     return addTextNode(state, this.node);
@@ -95,6 +99,13 @@ export class EditTextCommand extends UpdateTextCommand {
 export class MoveTextCommand extends UpdateTextCommand {
   constructor(id: string, x: number, y: number) {
     super(id, { x, y });
+  }
+}
+
+/** Uniformly scales one text node while leaving its anchor and content unchanged. */
+export class ScaleTextCommand extends UpdateTextCommand {
+  constructor(id: string, scale: number) {
+    super(id, { scale });
   }
 }
 
