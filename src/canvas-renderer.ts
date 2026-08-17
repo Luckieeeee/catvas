@@ -1,37 +1,27 @@
 import type {
   CanvasTextDocument,
-  TextNode,
 } from "./model.js";
 import type {
   EditSession,
   TextCanvasEditor,
 } from "./editor-controller.js";
-
-export const LABEL_FONT_SIZE = 64;
-export const LABEL_FONT = `${LABEL_FONT_SIZE}px sans-serif`;
-
-export interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-
-export interface CanvasFitTransform {
-  readonly scale: number;
-  readonly offsetX: number;
-  readonly offsetY: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  readonly pageWidth: number;
-  readonly pageHeight: number;
-}
-
-export interface TextBounds {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly baseline: number;
-}
+import { CanvasNavigationController } from "./canvas-navigation.js";
+import {
+  computeFitTransform,
+  isPointOnPage,
+  resizeViewport,
+  screenToWorld,
+  worldToScreen,
+  zoomViewport,
+  type CanvasTransform,
+  type Point,
+} from "./geometry.js";
+import {
+  hitTestLabels,
+  LABEL_FONT,
+  LABEL_FONT_SIZE,
+  measureTextBounds,
+} from "./text-layout.js";
 
 export interface BackingStoreSize {
   readonly width: number;
@@ -56,34 +46,6 @@ interface ActiveInput {
   composing: boolean;
 }
 
-export function computeFitTransform(
-  viewportWidth: number,
-  viewportHeight: number,
-  pageWidth: number,
-  pageHeight: number,
-): CanvasFitTransform {
-  for (const [name, value] of Object.entries({
-    viewportWidth,
-    viewportHeight,
-    pageWidth,
-    pageHeight,
-  })) {
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new RangeError(`${name} must be a positive finite number`);
-    }
-  }
-  const scale = Math.min(viewportWidth / pageWidth, viewportHeight / pageHeight);
-  return {
-    scale,
-    offsetX: (viewportWidth - pageWidth * scale) / 2,
-    offsetY: (viewportHeight - pageHeight * scale) / 2,
-    viewportWidth,
-    viewportHeight,
-    pageWidth,
-    pageHeight,
-  };
-}
-
 export function computeBackingStoreSize(
   cssWidth: number,
   cssHeight: number,
@@ -99,70 +61,6 @@ export function computeBackingStoreSize(
     width: Math.max(1, Math.round(cssWidth * devicePixelRatio)),
     height: Math.max(1, Math.round(cssHeight * devicePixelRatio)),
   };
-}
-
-export function worldToScreen(point: Point, transform: CanvasFitTransform): Point {
-  return {
-    x: transform.offsetX + point.x * transform.scale,
-    y: transform.offsetY + point.y * transform.scale,
-  };
-}
-
-export function screenToWorld(point: Point, transform: CanvasFitTransform): Point {
-  return {
-    x: (point.x - transform.offsetX) / transform.scale,
-    y: (point.y - transform.offsetY) / transform.scale,
-  };
-}
-
-export function isPointOnPage(point: Point, transform: CanvasFitTransform): boolean {
-  return (
-    point.x >= 0 &&
-    point.y >= 0 &&
-    point.x <= transform.pageWidth &&
-    point.y <= transform.pageHeight
-  );
-}
-
-export function measureTextBounds(
-  context: Pick<CanvasRenderingContext2D, "measureText">,
-  node: Pick<TextNode, "x" | "y" | "text">,
-): TextBounds {
-  const metrics = context.measureText(node.text);
-  const ascent = finiteMetric(metrics.actualBoundingBoxAscent, LABEL_FONT_SIZE * 0.8);
-  const descent = finiteMetric(metrics.actualBoundingBoxDescent, LABEL_FONT_SIZE * 0.2);
-  const leftBearing = finiteMetric(metrics.actualBoundingBoxLeft, 0);
-  const rightBearing = finiteMetric(metrics.actualBoundingBoxRight, metrics.width);
-  return {
-    left: node.x - leftBearing,
-    top: node.y,
-    right: node.x + rightBearing,
-    bottom: node.y + ascent + descent,
-    baseline: node.y + ascent,
-  };
-}
-
-export function hitTestLabels(
-  context: Pick<CanvasRenderingContext2D, "measureText">,
-  nodes: readonly TextNode[],
-  point: Point,
-): TextNode | undefined {
-  for (let index = nodes.length - 1; index >= 0; index -= 1) {
-    const node = nodes[index];
-    if (node === undefined) {
-      continue;
-    }
-    const bounds = measureTextBounds(context, node);
-    if (
-      point.x >= bounds.left &&
-      point.x <= bounds.right &&
-      point.y >= bounds.top &&
-      point.y <= bounds.bottom
-    ) {
-      return node;
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -181,9 +79,13 @@ export class CanvasTextRenderer {
   private readonly pageColor: string;
   private readonly boundaryColor: string;
   private readonly onChange: ((document: Readonly<CanvasTextDocument>) => void) | undefined;
+  private readonly eventController = new AbortController();
+  private readonly navigation: CanvasNavigationController;
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
-  private transform: CanvasFitTransform;
+  private transform: CanvasTransform;
+  private fitScale = 1;
+  private hasSized = false;
   private activeInput: ActiveInput | undefined;
   private destroyed = false;
 
@@ -202,11 +104,14 @@ export class CanvasTextRenderer {
     }
     this.context = context;
     this.canvas.style.display = "block";
-    this.canvas.style.touchAction = "manipulation";
     this.canvas.tabIndex = this.canvas.tabIndex < 0 ? 0 : this.canvas.tabIndex;
-    this.canvas.setAttribute("aria-label", "Text canvas. Click to create or edit a label.");
+    this.canvas.setAttribute(
+      "aria-label",
+      "Text canvas. Click to create or edit a label. Hold Space and drag to pan; pinch to zoom.",
+    );
 
-    this.transform = computeFitTransform(1, 1, 4096, 4096);
+    const page = this.controller.getSnapshot().page;
+    this.transform = computeFitTransform(1, 1, page.width, page.height);
     this.unsubscribe = this.controller.subscribe((event) => {
       if (event.type === "edit-session-change") {
         if (event.reason === "begin") {
@@ -219,17 +124,29 @@ export class CanvasTextRenderer {
       this.onChange?.(event.snapshot);
     });
 
-    this.canvas.addEventListener("pointerdown", this.handlePointerDown);
-    window.addEventListener("keydown", this.handleKeyDown);
-    window.addEventListener("resize", this.resize);
-    window.addEventListener("scroll", this.positionInput, true);
+    this.navigation = new CanvasNavigationController({
+      canvas: this.canvas,
+      getTransform: () => this.transform,
+      getFitScale: () => this.fitScale,
+      setTransform: (transform) => this.setViewportTransform(transform),
+      onActivate: ({ x, y }) => this.activateAtClientPoint(x, y),
+      onGestureStart: () => this.finishActiveInput("commit"),
+    });
+
+    const listenerOptions = { signal: this.eventController.signal };
+    window.addEventListener("keydown", this.handleKeyDown, listenerOptions);
+    window.addEventListener("resize", this.resize, listenerOptions);
+    window.addEventListener("scroll", this.positionInput, {
+      ...listenerOptions,
+      capture: true,
+    });
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(this.canvas);
     this.resize();
     this.onChange?.(this.controller.getSnapshot());
   }
 
-  getTransform(): CanvasFitTransform {
+  getTransform(): CanvasTransform {
     return { ...this.transform };
   }
 
@@ -289,10 +206,8 @@ export class CanvasTextRenderer {
     this.finishActiveInput("remove");
     this.resizeObserver.disconnect();
     this.unsubscribe();
-    this.canvas.removeEventListener("pointerdown", this.handlePointerDown);
-    window.removeEventListener("keydown", this.handleKeyDown);
-    window.removeEventListener("resize", this.resize);
-    window.removeEventListener("scroll", this.positionInput, true);
+    this.navigation.destroy();
+    this.eventController.abort();
   }
 
   private readonly resize = (): void => {
@@ -313,21 +228,29 @@ export class CanvasTextRenderer {
       this.canvas.height = bitmapHeight;
     }
     const page = this.controller.getSnapshot().page;
-    this.transform = computeFitTransform(width, height, page.width, page.height);
-    this.render();
-    this.positionInput();
+    const fit = computeFitTransform(width, height, page.width, page.height);
+    if (!this.hasSized) {
+      this.transform = fit;
+      this.fitScale = fit.scale;
+      this.hasSized = true;
+    } else {
+      const zoomFactor = this.transform.scale / this.fitScale;
+      const resized = resizeViewport(this.transform, width, height);
+      const targetScale = fit.scale * zoomFactor;
+      this.transform = zoomViewport(
+        resized,
+        targetScale / resized.scale,
+        { x: width / 2, y: height / 2 },
+      );
+      this.fitScale = fit.scale;
+    }
+    this.refreshPresentation();
   };
 
-  private readonly handlePointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0) {
-      return;
-    }
+  private activateAtClientPoint(clientX: number, clientY: number): void {
     this.finishActiveInput("commit");
-    const rect = this.canvas.getBoundingClientRect();
-    const world = screenToWorld(
-      { x: event.clientX - rect.left, y: event.clientY - rect.top },
-      this.transform,
-    );
+    const local = this.clientToLocal(clientX, clientY);
+    const world = screenToWorld(local, this.transform);
     if (!isPointOnPage(world, this.transform)) {
       return;
     }
@@ -338,8 +261,7 @@ export class CanvasTextRenderer {
     } else {
       this.controller.beginEdit(hit.id);
     }
-    event.preventDefault();
-  };
+  }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     const isMac = navigator.platform.toLowerCase().includes("mac");
@@ -359,6 +281,21 @@ export class CanvasTextRenderer {
       this.undo();
     }
   };
+
+  private clientToLocal(clientX: number, clientY: number): Point {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  private setViewportTransform(transform: CanvasTransform): void {
+    this.transform = transform;
+    this.refreshPresentation();
+  }
+
+  private refreshPresentation(): void {
+    this.render();
+    this.positionInput();
+  }
 
   private showInput(session: Readonly<EditSession>): void {
     this.finishActiveInput("remove");
@@ -479,10 +416,6 @@ export class CanvasTextRenderer {
     this.context.textBaseline = "alphabetic";
     this.context.fillStyle = "#111827";
   }
-}
-
-function finiteMetric(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
 function getDevicePixelRatio(): number {

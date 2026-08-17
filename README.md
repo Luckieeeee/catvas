@@ -63,17 +63,22 @@ controller.destroy();
 ```
 
 The backing bitmap follows the canvas viewport and `devicePixelRatio`; it is never sized
-to the 4096 × 4096 page. One uniform transform fits and centers the page and is recomputed
-by `ResizeObserver`. Labels render in document order as normal-weight, left-aligned
-`64px sans-serif`; measured ascent converts each stored top-left position to a Canvas
-baseline. Pointer hit testing uses measured bounds in reverse document order.
+to the 4096 × 4096 page. One uniform transform initially fits and centers the page, then
+preserves its world-space center and relative zoom across `ResizeObserver` updates. Hold
+Space and drag to pan. Touchscreen pinch and trackpad pinch zoom around the gesture anchor.
+Labels render in document order as normal-weight, left-aligned `64px sans-serif`; measured
+ascent converts each stored top-left position to a Canvas baseline. Pointer hit testing
+uses measured bounds in reverse document order.
+
+`CanvasNavigationController` owns the DOM gesture lifecycle and reports viewport changes
+back to `CanvasTextRenderer`, keeping pointer movement separate from drawing and text input.
 
 ## Viewport geometry
 
-The framework-independent geometry API is ready for a future navigable frontend. A
-transform can be panned in page units, zoomed around any viewport anchor, resized while
-preserving its world-coordinate center, queried for visible world bounds, and constrained
-to the fixed page:
+The framework-independent geometry API drives the navigable browser renderer. A transform
+can be panned in page units, zoomed around any viewport anchor, resized while preserving
+its world-coordinate center, queried for visible world bounds, and constrained to the
+fixed page:
 
 ```ts
 import {
@@ -90,8 +95,7 @@ viewport = constrainViewportToPage(panViewport(viewport, 200, 0));
 
 These functions are immutable, validate non-finite geometry, and have no DOM or Canvas
 API dependencies. Viewport state is deliberately separate from the serialized document
-and command history. The browser renderer remains fit-only and does not yet install pan
-or zoom interactions.
+and command history.
 
 Click empty page space to create a label, or click a label to edit it. The overlay is a
 native single-line `<input>`, preserving browser clipboard, selection, IME, and mobile
@@ -109,8 +113,10 @@ then navigate history**.
 npm run demo
 ```
 
-Open `http://127.0.0.1:4173/demo/`. The demo includes the canvas viewport, undo/redo
-buttons and current availability, and JSON import/export controls.
+Open `http://127.0.0.1:4173/demo/`. The deliberately minimal frontend includes the
+canvas viewport, an item count, and undo/redo controls. Click the paper to create text;
+the renderer converts the screen point to page coordinates, ignores clicks outside the
+paper, starts the edit session, and commits the native text input on Enter or blur.
 
 `beginCreate` and `beginEdit` return detached, frozen initial session values for a
 renderer to present. Starting a session cancels any uncommitted session. A complete
@@ -171,7 +177,6 @@ history policy.
 
 ## Limitations
 
-- The browser renderer is fit-only; backend pan and zoom geometry is not wired to UI input.
 - Labels use one fixed font, size, weight, color, and single-line style.
 - Exact glyph bounds and fallback behavior depend on browser font metrics.
 - The canvas has an accessible name and the native input is accessible while editing,
