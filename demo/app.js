@@ -17,6 +17,7 @@ let loadedVersion;
 let savedDocumentJson;
 let savedTitle;
 let operationInProgress = false;
+let statusError;
 
 const editor = new TextCanvasEditor();
 const renderer = new CanvasTextRenderer({
@@ -33,7 +34,10 @@ redoButton.addEventListener("click", () => renderer.redo());
 saveButton.addEventListener("click", saveCanvas);
 loadButton.addEventListener("click", loadCanvas);
 newButton.addEventListener("click", startNewCanvas);
-titleInput.addEventListener("input", updateStatus);
+titleInput.addEventListener("input", () => {
+  statusError = undefined;
+  updateStatus();
+});
 canvasesSelect.addEventListener("change", refreshVersionOptions);
 
 window.addEventListener("pagehide", () => {
@@ -85,6 +89,9 @@ async function loadCanvas() {
   const id = canvasesSelect.value;
   const version = Number(versionsSelect.value);
   if (id === "" || !Number.isInteger(version) || version < 1) {
+    return;
+  }
+  if (hasUnsavedChanges() && !window.confirm("Discard your unsaved changes and load this saved version?")) {
     return;
   }
 
@@ -177,6 +184,11 @@ function updateStatus() {
   if (operationInProgress) {
     return;
   }
+  if (statusError !== undefined) {
+    saveStatus.classList.add("error");
+    saveStatus.textContent = statusError;
+    return;
+  }
   saveStatus.classList.remove("error");
   if (currentCanvas === undefined) {
     saveStatus.textContent = hasUnsavedChanges() ? "Unsaved canvas" : "Not saved";
@@ -206,6 +218,9 @@ function documentJson() {
 
 function setBusy(busy, message) {
   operationInProgress = busy;
+  if (busy) {
+    statusError = undefined;
+  }
   saveButton.disabled = busy;
   newButton.disabled = busy;
   canvasesSelect.disabled = busy;
@@ -219,6 +234,7 @@ function setBusy(busy, message) {
 }
 
 function showError(message) {
+  statusError = message;
   saveStatus.classList.add("error");
   saveStatus.textContent = message;
 }

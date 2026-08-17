@@ -27,7 +27,7 @@
     "@playwright/test": "1.55.1"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.5"
   },
   "license": "UNLICENSED"
 }

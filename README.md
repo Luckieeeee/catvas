@@ -119,9 +119,15 @@ npm run demo
 ```
 
 Open `http://127.0.0.1:4173/demo/`. The deliberately minimal frontend includes the
-canvas viewport, an item count, and undo/redo controls. Click the paper to create text;
-the renderer converts the screen point to page coordinates, ignores clicks outside the
-paper, starts the edit session, and commits the native text input on Enter or blur.
+canvas viewport, undo/redo controls, and explicit Save and Load controls. Click the paper
+to create text; the renderer converts the screen point to page coordinates, ignores clicks
+outside the paper, starts the edit session, and commits the native text input on Enter or
+blur.
+
+The demo stores canvases in `data/canvases.sqlite`. Nothing is autosaved: the first Save
+creates a canvas and version 1, and every later Save appends an immutable version while
+updating the canvas's `updated_at` value. Use the canvas and version pickers to load any
+saved snapshot. The local app requires Node.js 22.5 or newer for the built-in SQLite API.
 
 `beginCreate` and `beginEdit` return detached, frozen initial session values for a
 renderer to present. Starting a session cancels any uncommitted session. A complete

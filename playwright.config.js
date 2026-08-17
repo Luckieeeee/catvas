@@ -5,13 +5,13 @@ export default defineConfig({
   fullyParallel: false,
   reporter: "line",
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: "http://127.0.0.1:4174",
     channel: "chrome",
     headless: true,
   },
   webServer: {
-    command: "CANVAS_DB_PATH=:memory: npm run app",
-    url: "http://127.0.0.1:4173/demo/",
+    command: "PORT=4174 CANVAS_DB_PATH=:memory: npm run app",
+    url: "http://127.0.0.1:4174/demo/",
     reuseExistingServer: false,
   },
 });
