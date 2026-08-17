@@ -321,7 +321,7 @@ p {
   font-size: 12px;
 }
 
-.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions { display: flex; flex-wrap: nowrap; gap: 8px; }
 
 button {
   min-height: 34px;
@@ -341,7 +341,54 @@ button:disabled { color: #b0ada5; background: #f4f2ed; cursor: default; }
 button.primary { border-color: #24231f; background: #24231f; color: #fffefa; }
 button.primary:hover:not(:disabled) { border-color: #3f3d36; background: #3f3d36; }
 
-.workspace { min-width: 0; min-height: 0; }
+.workspace {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: 48px minmax(0, 1fr);
+}
+
+.tool-bar {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  border-bottom: 1px solid #d7d4cc;
+  background: #f8f6f1;
+}
+
+.tool-bar-label {
+  margin-right: 4px;
+  color: #8a867c;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.tool-button {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 10px;
+}
+
+.tool-button.active {
+  border-color: #4c4a43;
+  background: #302f2a;
+  color: #fffefa;
+}
+
+.tool-button.active:hover:not(:disabled) {
+  border-color: #4c4a43;
+  background: #3b3933;
+}
+
+.tool-icon { width: 17px; height: 17px; }
+.text-icon { display: grid; place-items: center; font: 700 14px/1 Georgia, serif; }
+.tool-help { margin-left: 8px; color: #878279; font-size: 11px; }
 
 .viewport {
   width: 100%;
@@ -429,4 +476,6 @@ kbd {
   .title-input { width: 100%; }
   .saved-picker { width: 100%; }
   #canvas-versions { max-width: 104px; }
+  .tool-bar { padding-inline: 12px; }
+  .tool-help, .tool-bar-label { display: none; }
 }

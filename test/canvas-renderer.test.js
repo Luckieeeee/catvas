@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  activateObject,
+  canvasToolFor,
   computeBackingStoreSize,
   computeFitTransform,
   hitTestLabels,
@@ -22,6 +24,27 @@ const fakeContext = {
     };
   },
 };
+
+test("registered tools own cursors and type-safe object activation", () => {
+  const edits = [];
+  const controller = { beginEdit: (id) => edits.push(id) };
+  const textTool = canvasToolFor("text");
+
+  assert.equal(textTool.cursor, "text");
+  assert.equal(canvasToolFor("stroke").cursor, "crosshair");
+  assert.equal(activateObject(
+    textTool,
+    controller,
+    { id: "label", type: "text", x: 0, y: 0, text: "Label" },
+  ), true);
+  assert.equal(activateObject(
+    textTool,
+    controller,
+    { id: "line", type: "stroke", x: 0, y: 0, points: [], width: 1, color: "#000" },
+  ), false);
+  assert.deepEqual(edits, ["label"]);
+  assert.throws(() => canvasToolFor("unknown"), /Unknown canvas tool/);
+});
 
 test("fit transform centers the page and round-trips coordinates across viewports", () => {
   for (const [width, height] of [[800, 600], [320, 900], [1440, 900], [1, 1]]) {

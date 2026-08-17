@@ -9,6 +9,7 @@ export interface CanvasNavigationOptions {
   readonly canvas: HTMLCanvasElement;
   readonly getTransform: () => CanvasTransform;
   readonly getFitScale: () => number;
+  readonly getDefaultCursor?: () => string;
   readonly setTransform: (transform: CanvasTransform) => void;
   readonly onActivate: (clientPoint: Point) => void;
   readonly onGestureStart?: () => void;
@@ -410,7 +411,7 @@ export class CanvasNavigationController {
 
   private updateCursor(): void {
     this.options.canvas.style.cursor = this.panGesture === undefined
-      ? this.spacePressed ? "grab" : "text"
+      ? this.spacePressed ? "grab" : this.options.getDefaultCursor?.() ?? "text"
       : "grabbing";
   }
 }

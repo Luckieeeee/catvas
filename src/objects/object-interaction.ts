@@ -1,26 +1,23 @@
 import type { EditSession, TextCanvasEditor } from "../editor/editor-controller.js";
-import type { TextNode } from "../document/model.js";
-import { MAX_TEXT_SCALE, MIN_TEXT_SCALE } from "../document/model.js";
-import { ScaleTextCommand } from "../editor/commands.js";
+import type { CanvasNode } from "../document/model.js";
+import {
+  MAX_OBJECT_SCALE,
+  MIN_OBJECT_SCALE,
+} from "../document/model.js";
+import { ScaleObjectCommand } from "../editor/object-commands.js";
 import {
   isPointOnPage,
-  worldToScreen,
   type CanvasTransform,
   type Point,
 } from "../canvas/geometry.js";
-import { LABEL_FONT_SIZE } from "./text-layout.js";
+import { objectTypeFor } from "./canvas-object.js";
+import type { CanvasDrawSession, CanvasToolType } from "./canvas-tool.js";
 import {
-  LABEL_TEXT_COLOR,
-  objectTypeFor,
-  TEXT_BOX_BACKGROUND_COLOR,
-  TEXT_BOX_BORDER_COLOR,
-  TEXT_BOX_BORDER_SCREEN,
-  TEXT_BOX_OUTLINE_COLOR,
-  TEXT_BOX_OUTLINE_SCREEN,
-  TEXT_BOX_PADDING_SCREEN,
-  TEXT_BOX_RADIUS_SCREEN,
-  textObject,
-} from "./text-object.js";
+  TextInputController,
+  type FinishInputAction,
+} from "./text-input-controller.js";
+
+export type { FinishInputAction } from "./text-input-controller.js";
 
 /** Presentation and input services the interaction controller borrows from the renderer. */
 export interface ObjectInteractionHost {
@@ -28,16 +25,14 @@ export interface ObjectInteractionHost {
   readonly controller: TextCanvasEditor;
   readonly inputParent: HTMLElement;
   getTransform(): CanvasTransform;
+  getActiveTool(): CanvasToolType;
   clientToWorld(clientX: number, clientY: number): Point;
-  hitTest(world: Point): TextNode | undefined;
-  hitTestResizeHandle(world: Point): TextNode | undefined;
+  hitTest(world: Point): CanvasNode | undefined;
+  hitTestResizeHandle(world: Point): CanvasNode | undefined;
   setSelection(id: string | undefined): void;
   applySelectionCursor(): void;
   render(): void;
 }
-
-/** How an active inline edit should be resolved when it ends. */
-export type FinishInputAction = "commit" | "cancel" | "remove";
 
 interface ActiveDrag {
   readonly id: string;
@@ -65,11 +60,9 @@ interface ObjectResize extends ActiveDrag {
 
 type Drag = ObjectDrag | ObjectResize;
 
-interface ActiveInput {
-  readonly element: HTMLInputElement;
-  readonly session: Readonly<EditSession>;
-  readonly eventController: AbortController;
-  composing: boolean;
+interface ToolDraw {
+  readonly pointerId: number;
+  readonly session: CanvasDrawSession;
 }
 
 const DRAG_THRESHOLD = 3;
@@ -87,44 +80,49 @@ export class ObjectInteractionController {
   private readonly host: ObjectInteractionHost;
   private readonly canvas: HTMLCanvasElement;
   private readonly controller: TextCanvasEditor;
-  private readonly inputParent: HTMLElement;
+  private readonly textInput: TextInputController;
   private drag: Drag | undefined;
-  private activeInput: ActiveInput | undefined;
+  private toolDraw: ToolDraw | undefined;
 
   constructor(host: ObjectInteractionHost) {
     this.host = host;
     this.canvas = host.canvas;
     this.controller = host.controller;
-    this.inputParent = host.inputParent;
+    this.textInput = new TextInputController(host, host.controller);
   }
 
   /** True while a drag or inline edit is in progress. */
   isBusy(): boolean {
-    return this.drag !== undefined || this.activeInput !== undefined;
+    return this.drag !== undefined || this.toolDraw !== undefined || this.textInput.isActive();
   }
 
   isDragging(): boolean {
-    return this.drag !== undefined;
+    return this.drag !== undefined || this.toolDraw !== undefined;
   }
 
   /** The id of the object being inline-edited, if any. */
   getEditingNodeId(): string | undefined {
-    return this.activeInput?.session.kind === "edit" ? this.activeInput.session.id : undefined;
+    return this.textInput.getEditingNodeId();
   }
 
   /** Applies any in-progress drag offset to a node so it renders under the pointer. */
-  presentNode(node: Readonly<TextNode>): Readonly<TextNode> {
+  presentNode(node: Readonly<CanvasNode>): Readonly<CanvasNode> {
     const drag = this.drag;
     if (drag?.id !== node.id) {
       return node;
     }
-    return drag.kind === "move"
+    return (drag.kind === "move"
       ? { ...node, x: drag.currentNode.x, y: drag.currentNode.y }
-      : { ...node, scale: drag.currentScale };
+      : { ...node, scale: drag.currentScale }) as CanvasNode;
+  }
+
+  getDraftNode(): Readonly<CanvasNode> | undefined {
+    return this.toolDraw?.session.node;
   }
 
   destroy(): void {
     this.drag = undefined;
+    this.toolDraw = undefined;
     this.finishInput("remove");
   }
 
@@ -139,7 +137,7 @@ export class ObjectInteractionController {
     const resizeHit = this.host.hitTestResizeHandle(world);
     if (resizeHit !== undefined) {
       const anchor = { x: resizeHit.x, y: resizeHit.y };
-      const startScale = textScale(resizeHit);
+      const startScale = objectScale(resizeHit);
       this.drag = {
         kind: "resize",
         id: resizeHit.id,
@@ -156,7 +154,14 @@ export class ObjectInteractionController {
     }
     const hit = this.host.hitTest(world);
     if (hit === undefined) {
-      return false;
+      const tool = this.host.getActiveTool();
+      const session = tool.beginDraw?.(world);
+      if (session === undefined) return false;
+      this.host.setSelection(undefined);
+      this.toolDraw = { pointerId, session };
+      this.canvas.style.cursor = tool.cursor;
+      this.host.render();
+      return true;
     }
     this.host.setSelection(hit.id);
     this.drag = {
@@ -173,6 +178,15 @@ export class ObjectInteractionController {
   }
 
   updateDrag(clientPoint: Point, pointerId: number): void {
+    const toolDraw = this.toolDraw;
+    if (toolDraw?.pointerId === pointerId) {
+      const transform = this.host.getTransform();
+      const world = this.host.clientToWorld(clientPoint.x, clientPoint.y);
+      if (toolDraw.session.update(world, transform)) {
+        this.host.render();
+      }
+      return;
+    }
     const drag = this.drag;
     if (drag === undefined || drag.pointerId !== pointerId) {
       return;
@@ -189,8 +203,8 @@ export class ObjectInteractionController {
       const distance = Math.hypot(world.x - drag.anchor.x, world.y - drag.anchor.y);
       drag.currentScale = clamp(
         drag.startScale * distance / drag.startDistance,
-        MIN_TEXT_SCALE,
-        MAX_TEXT_SCALE,
+        MIN_OBJECT_SCALE,
+        MAX_OBJECT_SCALE,
       );
       this.canvas.style.cursor = "nwse-resize";
     } else {
@@ -206,6 +220,13 @@ export class ObjectInteractionController {
 
   endDrag(clientPoint: Point, pointerId: number): void {
     this.updateDrag(clientPoint, pointerId);
+    const toolDraw = this.toolDraw;
+    if (toolDraw?.pointerId === pointerId) {
+      this.toolDraw = undefined;
+      this.host.setSelection(toolDraw.session.commit(this.controller));
+      this.host.applySelectionCursor();
+      return;
+    }
     const drag = this.releaseDrag(pointerId);
     if (drag === undefined) {
       return;
@@ -214,7 +235,7 @@ export class ObjectInteractionController {
       const node = this.controller.getSnapshot().nodes.find((candidate) => candidate.id === drag.id);
       if (node !== undefined) {
         const command = drag.kind === "resize"
-          ? new ScaleTextCommand(drag.id, drag.currentScale)
+          ? new ScaleObjectCommand(drag.id, drag.currentScale)
           : objectTypeFor(node).createMoveCommand(
             drag.id,
             drag.currentNode.x,
@@ -228,6 +249,12 @@ export class ObjectInteractionController {
   }
 
   cancelDrag(pointerId: number): void {
+    if (this.toolDraw?.pointerId === pointerId) {
+      this.toolDraw = undefined;
+      this.host.applySelectionCursor();
+      this.host.render();
+      return;
+    }
     if (this.releaseDrag(pointerId) === undefined) {
       return;
     }
@@ -247,125 +274,27 @@ export class ObjectInteractionController {
   /** Silently discards drag state, e.g. when the dragged object is removed. */
   clearDrag(): void {
     this.drag = undefined;
+    this.toolDraw = undefined;
   }
 
   // --- inline editing ---
 
   showInput(session: Readonly<EditSession>): void {
-    this.finishInput("remove");
-    const element = document.createElement("input");
-    element.type = "text";
-    element.value = session.text;
-    element.className = "canvas-text-input";
-    element.setAttribute(
-      "aria-label",
-      session.kind === "create" ? "New canvas label" : "Edit canvas label",
-    );
-    Object.assign(element.style, {
-      position: "fixed",
-      zIndex: "2147483647",
-      margin: "0",
-      padding: `${TEXT_BOX_PADDING_SCREEN}px`,
-      border: `${TEXT_BOX_BORDER_SCREEN}px solid ${TEXT_BOX_BORDER_COLOR}`,
-      borderRadius: `${TEXT_BOX_RADIUS_SCREEN}px`,
-      outline: `${TEXT_BOX_OUTLINE_SCREEN}px solid ${TEXT_BOX_OUTLINE_COLOR}`,
-      background: TEXT_BOX_BACKGROUND_COLOR,
-      color: LABEL_TEXT_COLOR,
-      fontFamily: "sans-serif",
-      fontWeight: "400",
-      textAlign: "left",
-      transformOrigin: "top left",
-      boxSizing: "content-box",
-    });
-    const eventController = new AbortController();
-    const active: ActiveInput = { element, session, eventController, composing: false };
-    this.activeInput = active;
-    const listenerOptions = { signal: eventController.signal };
-    element.addEventListener("input", this.refreshInput, listenerOptions);
-    element.addEventListener("keydown", this.handleInputKeyDown, listenerOptions);
-    element.addEventListener("blur", this.handleInputBlur, listenerOptions);
-    element.addEventListener("compositionstart", this.handleComposition, listenerOptions);
-    element.addEventListener("compositionend", this.handleComposition, listenerOptions);
-    this.inputParent.append(element);
-    this.reposition();
-    element.focus({ preventScroll: true });
-    element.select();
+    this.textInput.show(session);
   }
 
   /** Repositions the inline editor after the viewport or page scroll changes. */
   reposition(): void {
-    this.refreshInput();
+    this.textInput.reposition();
   }
-
-  private readonly refreshInput = (): void => {
-    const active = this.activeInput;
-    if (active === undefined) {
-      return;
-    }
-    const transform = this.host.getTransform();
-    const rect = this.canvas.getBoundingClientRect();
-    const point = worldToScreen(active.session, transform);
-    active.element.style.left = `${
-      rect.left + point.x - TEXT_BOX_PADDING_SCREEN - TEXT_BOX_BORDER_SCREEN
-    }px`;
-    active.element.style.top = `${
-      rect.top + point.y - TEXT_BOX_PADDING_SCREEN - TEXT_BOX_BORDER_SCREEN
-    }px`;
-    const objectScale = textScale(active.session);
-    active.element.style.fontSize = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
-    active.element.style.height = `${LABEL_FONT_SIZE * objectScale * transform.scale}px`;
-    const bounds = textObject.measureBox(
-      { ...active.session, text: active.element.value },
-      transform.scale,
-    );
-    active.element.style.width = `${bounds.contentWidth * transform.scale}px`;
-  };
 
   finishInput(action: FinishInputAction): void {
-    const active = this.activeInput;
-    if (active === undefined) {
-      return;
-    }
-    this.activeInput = undefined;
-    active.eventController.abort();
-    active.element.remove();
-    if (action === "commit") {
-      this.controller.commitEdit(active.element.value);
-    } else if (action === "cancel") {
-      this.controller.cancelEdit();
-    }
+    this.textInput.finish(action);
   }
-
-  private readonly handleInputKeyDown = (event: KeyboardEvent): void => {
-    const active = this.activeInput;
-    if (active === undefined || event.target !== active.element) {
-      return;
-    }
-    if (event.key === "Enter" && !event.isComposing && !active.composing) {
-      event.preventDefault();
-      this.finishInput("commit");
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      this.finishInput("cancel");
-    }
-  };
-
-  private readonly handleInputBlur = (event: FocusEvent): void => {
-    if (this.activeInput?.element === event.target) {
-      this.finishInput("commit");
-    }
-  };
-
-  private readonly handleComposition = (event: CompositionEvent): void => {
-    const active = this.activeInput;
-    if (active !== undefined && event.target === active.element) {
-      active.composing = event.type === "compositionstart";
-    }
-  };
 }
 
-function textScale(value: Readonly<TextNode | EditSession>): number {
-  return "scale" in value ? value.scale ?? 1 : 1;
+function objectScale(node: Readonly<CanvasNode>): number {
+  return node.scale ?? 1;
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

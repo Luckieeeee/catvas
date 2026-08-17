@@ -13,6 +13,7 @@ import {
   editTextNode,
   findTextNode,
   generateTextNodeId,
+  generateStrokeNodeId,
   insertTextNode,
   removeTextNode,
   serializeDocument,
@@ -26,6 +27,30 @@ const node = (overrides = {}) => ({
   y: 20,
   text: "hello",
   ...overrides,
+});
+
+test("stroke nodes validate and round-trip alongside text nodes", () => {
+  const stroke = {
+    id: "stroke-1",
+    type: "stroke",
+    x: 100,
+    y: 200,
+    points: [{ x: 0, y: 0 }, { x: 20, y: -10, pressure: 0.5 }],
+    width: 18,
+    color: "#111827",
+  };
+  const document = createDocument([node(), stroke]);
+  assert.deepEqual(deserializeDocument(serializeDocument(document)), document);
+  assert.equal(generateStrokeNodeId(document), "stroke-2");
+
+  for (const invalid of [
+    { ...stroke, points: [] },
+    { ...stroke, points: [{ x: Number.NaN, y: 0 }] },
+    { ...stroke, width: 0 },
+    { ...stroke, color: "" },
+  ]) {
+    assert.throws(() => createDocument([invalid]), DocumentValidationError);
+  }
 });
 
 test("valid documents round-trip without data loss", () => {

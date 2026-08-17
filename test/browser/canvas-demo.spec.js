@@ -38,6 +38,29 @@ test("converts an on-paper click into a committed text item", async ({ page }) =
   await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
 });
 
+test("switches to the stroke tool and draws one undoable movable object", async ({ page }) => {
+  const { canvas, box, position } = await canvasCenter(page);
+  const strokeTool = page.getByRole("button", { name: "Stroke" });
+  await strokeTool.click();
+  await expect(strokeTool).toHaveAttribute("aria-pressed", "true");
+  await expect(canvas).toHaveCSS("cursor", "crosshair");
+
+  const start = { x: box.x + position.x - 50, y: box.y + position.y };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 100, start.y + 40, { steps: 8 });
+  await page.mouse.up();
+
+  const snapshot = await page.evaluate(async () => {
+    // The demo owns the controller; saving state is reflected by Undo becoming enabled.
+    return document.querySelector("#canvas").style.cursor;
+  });
+  expect(snapshot).toBe("move");
+  await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Redo" }).click();
+});
+
 test("reuses emitted snapshots across renderer hot paths", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { CanvasTextRenderer, EditorController } = await import("/dist/src/index.js");

@@ -3,10 +3,13 @@ import test from "node:test";
 
 import {
   AddTextCommand,
+  AddStrokeCommand,
   CommandStack,
   EditTextCommand,
   MoveTextCommand,
+  MoveObjectCommand,
   ScaleTextCommand,
+  ScaleObjectCommand,
   RemoveTextCommand,
   createDocument,
   createEditorState,
@@ -31,6 +34,35 @@ test("add undo restores exact state and redo reapplies the same node ID", () => 
   assert.equal(stack.canRedo(), true);
   assert.deepEqual(stack.redo(), added);
   assert.equal(command.nodeId, "text-5");
+});
+
+test("stroke add, move, and scale share reversible object commands", () => {
+  const stack = new CommandStack(stateWith());
+  const add = new AddStrokeCommand({
+    x: 100,
+    y: 200,
+    points: [{ x: 0, y: 0 }, { x: 40, y: 20 }],
+  });
+  stack.execute(add);
+  assert.equal(add.nodeId, "stroke-1");
+  assert.equal(stack.state.document.nodes[0].type, "stroke");
+
+  stack.execute(new MoveObjectCommand("stroke-1", 300, 400));
+  stack.execute(new ScaleObjectCommand("stroke-1", 2));
+  assert.deepEqual(stack.state.document.nodes[0], {
+    id: "stroke-1",
+    type: "stroke",
+    x: 300,
+    y: 400,
+    points: [{ x: 0, y: 0 }, { x: 40, y: 20 }],
+    width: 18,
+    color: "#111827",
+    scale: 2,
+  });
+  stack.undo();
+  assert.equal(stack.state.document.nodes[0].scale, undefined);
+  stack.undo();
+  assert.equal(stack.state.document.nodes[0].x, 100);
 });
 
 test("edit undo restores exact node data and redo reapplies all changes", () => {

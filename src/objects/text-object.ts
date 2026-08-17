@@ -1,6 +1,8 @@
-import { MoveTextCommand, type Command } from "../editor/commands.js";
+import { MoveObjectCommand } from "../editor/object-commands.js";
 import type { Point } from "../canvas/geometry.js";
 import type { TextNode } from "../document/model.js";
+import type { CanvasObjectType, ObjectBox } from "./canvas-object.js";
+import { textTool } from "./text-tool.js";
 import {
   hitTestLabels,
   LABEL_FONT,
@@ -19,35 +21,24 @@ export const TEXT_BOX_BACKGROUND_COLOR = "#ffffff";
 export const LABEL_TEXT_COLOR = "#111827";
 export const TEXT_RESIZE_HANDLE_SIZE_SCREEN = 10;
 
-export interface ObjectBox {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly contentWidth: number;
-}
-
-export interface CanvasObjectType {
-  readonly type: TextNode["type"];
+export interface TextCanvasObjectType extends CanvasObjectType<TextNode> {
   applyStyle(context: CanvasRenderingContext2D): void;
-  draw(context: CanvasRenderingContext2D, node: Readonly<TextNode>): void;
   measureBox(
     node: Pick<TextNode, "x" | "y" | "text" | "scale">,
     scale: number,
   ): ObjectBox;
-  drawSelection(context: CanvasRenderingContext2D, node: Readonly<TextNode>, scale: number): void;
+  /** Backward-compatible text-list hit test. */
   hitTest(
     nodes: readonly TextNode[],
     point: Point,
     selectedId: string | undefined,
     scale: number,
   ): TextNode | undefined;
-  createMoveCommand(id: string, x: number, y: number): Command;
-  hitResizeHandle(node: Readonly<TextNode>, point: Point, scale: number): boolean;
 }
 
-export const textObject: CanvasObjectType = {
+export const textObject: TextCanvasObjectType = {
   type: "text",
+  tool: textTool,
 
   applyStyle(context) {
     context.font = LABEL_FONT;
@@ -144,8 +135,17 @@ export const textObject: CanvasObjectType = {
       : undefined;
   },
 
+  hitTestNode(node, point, selected, scale) {
+    const bounds = selected
+      ? this.measureBox(node, scale)
+      : measureTextBounds(getMeasurementContext(), node);
+    const outline = selected ? TEXT_BOX_OUTLINE_SCREEN / scale : 0;
+    return point.x >= bounds.left - outline && point.x <= bounds.right + outline &&
+      point.y >= bounds.top - outline && point.y <= bounds.bottom + outline;
+  },
+
   createMoveCommand(id, x, y) {
-    return new MoveTextCommand(id, x, y);
+    return new MoveObjectCommand(id, x, y);
   },
 
   hitResizeHandle(node, point, scale) {
@@ -155,14 +155,6 @@ export const textObject: CanvasObjectType = {
       Math.abs(point.y - bounds.bottom) <= hitSize / 2;
   },
 };
-
-export const OBJECT_TYPES: Record<TextNode["type"], CanvasObjectType> = {
-  text: textObject,
-};
-
-export function objectTypeFor(node: Pick<TextNode, "type">): CanvasObjectType {
-  return OBJECT_TYPES[node.type];
-}
 
 let measurementContext: CanvasRenderingContext2D | undefined;
 

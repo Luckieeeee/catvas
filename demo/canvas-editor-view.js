@@ -17,6 +17,9 @@ export class CanvasEditorView {
     this.versionsSelect = root.querySelector("#canvas-versions");
     this.historyStatus = root.querySelector("#history-status");
     this.saveStatus = root.querySelector("#save-status");
+    this.textToolButton = root.querySelector("#text-tool");
+    this.strokeToolButton = root.querySelector("#stroke-tool");
+    this.toolHelp = root.querySelector("#tool-help");
     this.operationInProgress = false;
 
     this.editor = new TextCanvasEditor();
@@ -27,6 +30,7 @@ export class CanvasEditorView {
       backgroundColor: "#e9e7e1",
       pageColor: "#fffefa",
       boundaryColor: "#cbc8be",
+      onToolChange: (tool) => this.updateToolState(tool),
     });
 
     this.undoButton.addEventListener("click", () => this.renderer.undo());
@@ -34,12 +38,15 @@ export class CanvasEditorView {
     this.saveButton.addEventListener("click", () => this.saveCanvas());
     this.loadButton.addEventListener("click", () => this.loadSelectedCanvas());
     this.newButton.addEventListener("click", () => this.startNew());
+    this.textToolButton.addEventListener("click", () => this.renderer.setTool("text"));
+    this.strokeToolButton.addEventListener("click", () => this.renderer.setTool("stroke"));
     root.querySelector("#back-to-library").addEventListener("click", onBack);
     this.titleInput.addEventListener("input", () => {
       this.statusError = undefined;
       this.updateStatus();
     });
     this.canvasesSelect.addEventListener("change", () => this.refreshVersionOptions());
+    this.updateToolState(this.renderer.getTool());
   }
 
   destroy() {
@@ -264,5 +271,16 @@ export class CanvasEditorView {
 
   selectTitle() {
     this.titleInput.select();
+  }
+
+  updateToolState(tool) {
+    const textActive = tool === "text";
+    this.textToolButton.classList.toggle("active", textActive);
+    this.textToolButton.setAttribute("aria-pressed", String(textActive));
+    this.strokeToolButton.classList.toggle("active", !textActive);
+    this.strokeToolButton.setAttribute("aria-pressed", String(!textActive));
+    this.toolHelp.textContent = textActive
+      ? "Click the page to add text"
+      : "Drag on empty page space to draw";
   }
 }

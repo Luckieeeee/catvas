@@ -140,9 +140,35 @@ function renderDocumentPreview(canvas, documentSnapshot) {
   context.clip();
   context.fillStyle = "#22211e";
   context.textBaseline = "top";
-  context.font = `${Math.max(6, 64 * scale)}px sans-serif`;
   for (const node of documentSnapshot.nodes) {
-    context.fillText(node.text, pageX + node.x * scale, pageY + node.y * scale);
+    const objectScale = node.scale ?? 1;
+    if (node.type === "text") {
+      context.fillStyle = "#22211e";
+      context.font = `${Math.max(6, 64 * scale * objectScale)}px sans-serif`;
+      context.fillText(node.text, pageX + node.x * scale, pageY + node.y * scale);
+      continue;
+    }
+    const first = node.points[0];
+    if (first === undefined) continue;
+    context.save();
+    context.translate(pageX + node.x * scale, pageY + node.y * scale);
+    context.scale(scale * objectScale, scale * objectScale);
+    context.strokeStyle = node.color;
+    context.fillStyle = node.color;
+    context.lineWidth = node.width;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    if (node.points.length === 1) {
+      context.beginPath();
+      context.arc(first.x, first.y, node.width / 2, 0, Math.PI * 2);
+      context.fill();
+    } else {
+      context.beginPath();
+      context.moveTo(first.x, first.y);
+      node.points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
+      context.stroke();
+    }
+    context.restore();
   }
   context.restore();
 }

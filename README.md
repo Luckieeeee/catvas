@@ -1,7 +1,7 @@
 # Canvas text document
 
 A dependency-free, framework-independent TypeScript model and command engine for a fixed
-4096 x 4096 text canvas, plus an optional browser Canvas 2D presentation layer. The model
+4096 x 4096 text-and-stroke canvas, plus an optional browser Canvas 2D presentation layer. The model
 and controller have no DOM or Canvas API dependencies.
 
 ```ts
@@ -73,6 +73,10 @@ document order. Click a label to select it, drag the selection to move it, and
 double-click it (or press Enter while selected) to edit it. A selected label also shows
 a bottom-right resize handle; drag it to scale the label uniformly from its top-left
 anchor.
+Vector brush strokes are stored as points relative to an x/y anchor, with a width and color.
+They use the same selection, move, uniform-scale, undo/redo, serialization, and render-order
+paths as text objects. In the demo, choose Text or Stroke from the toolbar above the canvas;
+drag on empty page space with Stroke active to draw a mark.
 Create, selection, and edit states share the same textbox geometry and visual treatment.
 Selection is renderer-only state and is not serialized. A drag is previewed live and
 committed as one `MoveTextCommand` on pointer-up, so the entire move is one undo/redo step.
@@ -174,10 +178,22 @@ interface TextNode {
   readonly text: string;
   readonly scale?: number; // Defaults to 1 for existing documents.
 }
+
+interface StrokeNode {
+  readonly id: string;
+  readonly type: "stroke";
+  readonly x: number;
+  readonly y: number;
+  readonly points: readonly { x: number; y: number; pressure?: number }[];
+  readonly width: number;
+  readonly color: string;
+  readonly scale?: number;
+}
 ```
 
-Documents accept only text nodes with unique, non-empty IDs, non-empty text, and finite
-coordinates in page bounds. `serializeDocument` and `deserializeDocument` validate at the
+Documents accept text and stroke nodes with unique, non-empty IDs and finite anchors in
+page bounds. Strokes require at least one finite relative point, a supported width, and a
+non-empty color. `serializeDocument` and `deserializeDocument` validate at the
 boundary. Unknown fields are preserved by serialization so compatible extension data can
 round-trip without loss.
 
@@ -186,6 +202,10 @@ a no-op; use `RemoveTextCommand` when clearing an existing node. `MoveTextComman
 only a node's coordinates and restores the original coordinates on undo. `ScaleTextCommand`
 changes only its uniform scale and supports the same undo/redo behavior. Command history
 belongs to `CommandStack` and is never part of a serialized document.
+
+`AddStrokeCommand` creates vector stroke data. `MoveObjectCommand` and `ScaleObjectCommand`
+are the shared transform commands used by both object types; the original text command names
+remain as backward-compatible subclasses.
 
 ## Development
 

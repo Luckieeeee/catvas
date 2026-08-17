@@ -1,3 +1,26 @@
+export * from "./canvas-node.js";
+export * from "./stroke-node.js";
+export * from "./text-node.js";
+
+import {
+  DocumentValidationError,
+  type CanvasNodeDefinition,
+  type ObjectNodeChanges,
+  fail,
+  isRecord,
+  validateCoordinate,
+  validateScale,
+} from "./canvas-node.js";
+import {
+  type StrokeNode,
+  strokeNodeDefinition,
+} from "./stroke-node.js";
+import {
+  type TextNode,
+  type TextNodeChanges,
+  textNodeDefinition,
+} from "./text-node.js";
+
 export const CANVAS_TEXT_DOCUMENT_VERSION = 1 as const;
 export const PAGE_WIDTH = 4096 as const;
 export const PAGE_HEIGHT = 4096 as const;
@@ -7,20 +30,12 @@ export interface CanvasPage {
   readonly height: typeof PAGE_HEIGHT;
 }
 
-export interface TextNode {
-  readonly id: string;
-  readonly type: "text";
-  readonly x: number;
-  readonly y: number;
-  readonly text: string;
-  /** Uniform text scale. Omitted values are treated as 1 for older documents. */
-  readonly scale?: number;
-}
+export type CanvasNode = TextNode | StrokeNode;
 
 export interface CanvasTextDocument {
   readonly version: typeof CANVAS_TEXT_DOCUMENT_VERSION;
   readonly page: CanvasPage;
-  readonly nodes: readonly TextNode[];
+  readonly nodes: readonly CanvasNode[];
 }
 
 /** Runtime editor data. Command history deliberately lives outside this type. */
@@ -28,37 +43,11 @@ export interface EditorState {
   readonly document: CanvasTextDocument;
 }
 
-export interface NewTextNode {
-  readonly id?: string;
-  readonly x: number;
-  readonly y: number;
-  readonly text: string;
-  readonly scale?: number;
-}
-
-export type TextNodeChanges = Partial<Pick<TextNode, "x" | "y" | "text">> & {
-  /** `undefined` removes a stored scale and restores the default value of 1. */
-  readonly scale?: number | undefined;
-};
-
-export const MIN_TEXT_SCALE = 0.25;
-export const MAX_TEXT_SCALE = 8;
-
-export class DocumentValidationError extends Error {
-  readonly path: string;
-
-  constructor(path: string, message: string) {
-    super(`${path}: ${message}`);
-    this.name = "DocumentValidationError";
-    this.path = path;
-  }
-}
-
-export function createDocument(nodes: readonly TextNode[] = []): CanvasTextDocument {
+export function createDocument(nodes: readonly CanvasNode[] = []): CanvasTextDocument {
   const document: CanvasTextDocument = {
     version: CANVAS_TEXT_DOCUMENT_VERSION,
     page: { width: PAGE_WIDTH, height: PAGE_HEIGHT },
-    nodes: nodes.map(copyTextNode),
+    nodes: nodes.map(copyNode),
   };
   validateDocument(document);
   return document;
@@ -69,10 +58,7 @@ export function createEditorState(document: CanvasTextDocument = createDocument(
   return { document };
 }
 
-/**
- * Validates unknown input and returns it narrowed to the current document type.
- * Extra properties are retained so a valid document can round-trip losslessly.
- */
+/** Validates unknown input and retains extra properties for lossless round-tripping. */
 export function validateDocument(value: unknown): asserts value is CanvasTextDocument {
   if (!isRecord(value)) {
     fail("document", "must be an object");
@@ -97,7 +83,7 @@ export function validateDocument(value: unknown): asserts value is CanvasTextDoc
     if (!isRecord(node)) {
       fail(path, "must be an object");
     }
-    if (node.type !== "text") {
+    if (node.type !== "text" && node.type !== "stroke") {
       fail(`${path}.type`, `unknown node type ${String(node.type)}`);
     }
     if (typeof node.id !== "string" || node.id.length === 0) {
@@ -109,17 +95,9 @@ export function validateDocument(value: unknown): asserts value is CanvasTextDoc
     ids.add(node.id);
     validateCoordinate(node.x, "x", PAGE_WIDTH, path);
     validateCoordinate(node.y, "y", PAGE_HEIGHT, path);
-    if (typeof node.text !== "string" || node.text.length === 0) {
-      fail(`${path}.text`, "must be a non-empty string");
-    }
-    if (node.scale !== undefined) {
-      if (typeof node.scale !== "number" || !Number.isFinite(node.scale)) {
-        fail(`${path}.scale`, "must be a finite number");
-      }
-      if (node.scale < MIN_TEXT_SCALE || node.scale > MAX_TEXT_SCALE) {
-        fail(`${path}.scale`, `must be between ${MIN_TEXT_SCALE} and ${MAX_TEXT_SCALE}`);
-      }
-    }
+    validateScale(node.scale, path);
+
+    NODE_DEFINITIONS[node.type].validate(node, path);
   }
 }
 
@@ -134,111 +112,113 @@ export function serializeDocument(document: CanvasTextDocument): string {
   return JSON.stringify(document);
 }
 
-/** Returns a deterministic unused ID based on the IDs in the document. */
-export function generateTextNodeId(document: CanvasTextDocument): string {
-  const ids = new Set(document.nodes.map((node) => node.id));
+/** Returns a deterministic unused ID for a node type. */
+export function generateNodeId(document: CanvasTextDocument, type: CanvasNode["type"]): string {
   let largest = 0n;
-  for (const id of ids) {
-    const match = /^text-(\d+)$/.exec(id);
-    if (match !== null) {
-      const suffix = match[1];
-      if (suffix !== undefined) {
-        const numericSuffix = BigInt(suffix);
-        if (numericSuffix > largest) {
-          largest = numericSuffix;
-        }
+  const pattern = new RegExp(`^${type}-(\\d+)$`);
+  for (const { id } of document.nodes) {
+    const suffix = pattern.exec(id)?.[1];
+    if (suffix !== undefined) {
+      const numericSuffix = BigInt(suffix);
+      if (numericSuffix > largest) {
+        largest = numericSuffix;
       }
     }
   }
-
-  return `text-${largest + 1n}`;
+  return `${type}-${largest + 1n}`;
 }
 
-export function findTextNode(state: EditorState, id: string): TextNode | undefined {
-  return state.document.nodes[findTextNodeIndex(state, id)];
+export function findNode(state: EditorState, id: string): CanvasNode | undefined {
+  return state.document.nodes[findNodeIndex(state, id)];
 }
 
-export function addTextNode(state: EditorState, node: TextNode): EditorState {
-  if (node.text.length === 0) {
+export function addNode(state: EditorState, node: CanvasNode): EditorState {
+  if (isEmptyNode(node)) {
     return state;
   }
-  if (findTextNode(state, node.id) !== undefined) {
+  if (findNode(state, node.id) !== undefined) {
     throw new DocumentValidationError("node.id", `duplicate ID ${JSON.stringify(node.id)}`);
   }
-  validateTextNode(node);
-  return mutateNodes(state, (nodes) => {
-    nodes.push(copyTextNode(node));
-  });
+  validateNode(node);
+  return mutateNodes(state, (nodes) => nodes.push(copyNode(node)));
 }
 
-export function insertTextNode(state: EditorState, node: TextNode, index: number): EditorState {
-  if (node.text.length === 0) {
+export function insertNode(state: EditorState, node: CanvasNode, index: number): EditorState {
+  if (isEmptyNode(node)) {
     return state;
   }
   if (!Number.isInteger(index) || index < 0 || index > state.document.nodes.length) {
     throw new RangeError("index must be an integer within the node list");
   }
-  if (findTextNode(state, node.id) !== undefined) {
+  if (findNode(state, node.id) !== undefined) {
     throw new DocumentValidationError("node.id", `duplicate ID ${JSON.stringify(node.id)}`);
   }
-  validateTextNode(node);
-  return mutateNodes(state, (nodes) => {
-    nodes.splice(index, 0, copyTextNode(node));
-  });
+  validateNode(node);
+  return mutateNodes(state, (nodes) => nodes.splice(index, 0, copyNode(node)));
 }
 
-export function editTextNode(
+export function editNode(
   state: EditorState,
   id: string,
-  changes: TextNodeChanges,
+  changes: ObjectNodeChanges | TextNodeChanges,
 ): EditorState {
-  const index = findTextNodeIndex(state, id);
-  if (index < 0 || changes.text === "") {
-    return state;
-  }
+  const index = findNodeIndex(state, id);
   const previous = state.document.nodes[index];
-  if (previous === undefined) {
+  if (previous === undefined || "text" in changes && changes.text === "") {
     return state;
   }
-  const updatedValue: Omit<TextNode, "scale"> & { scale?: number | undefined } = {
-    ...previous,
-    ...changes,
-  };
+  if ("text" in changes && previous.type !== "text") {
+    return state;
+  }
+  const updatedValue = { ...previous, ...changes } as CanvasNode & { scale?: number | undefined };
   if ("scale" in changes && changes.scale === undefined) {
     delete updatedValue.scale;
   }
-  const updated = updatedValue as TextNode;
-  validateTextNode(updated);
-  if (textNodesEqual(previous, updated)) {
+  const updated = updatedValue as CanvasNode;
+  validateNode(updated);
+  if (nodesEqual(previous, updated)) {
     return state;
   }
   return mutateNodes(state, (nodes) => {
-    nodes[index] = updated;
+    nodes[index] = copyNode(updated);
   });
 }
 
-export function removeTextNode(state: EditorState, id: string): EditorState {
-  const index = findTextNodeIndex(state, id);
+export function removeNode(state: EditorState, id: string): EditorState {
+  const index = findNodeIndex(state, id);
   if (index < 0) {
     return state;
   }
-  return mutateNodes(state, (nodes) => {
-    nodes.splice(index, 1);
-  });
+  return mutateNodes(state, (nodes) => nodes.splice(index, 1));
 }
+
+const textNodes = createNodeOperations<TextNode>("text");
+const strokeNodes = createNodeOperations<StrokeNode>("stroke");
+
+export const generateTextNodeId = textNodes.generateId;
+export const findTextNode = textNodes.find;
+export const addTextNode = textNodes.add;
+export const insertTextNode = textNodes.insert;
+export const editTextNode = (state: EditorState, id: string, changes: TextNodeChanges): EditorState =>
+  textNodes.find(state, id) === undefined ? state : editNode(state, id, changes);
+export const removeTextNode = textNodes.remove;
+
+export const generateStrokeNodeId = strokeNodes.generateId;
+export const findStrokeNode = strokeNodes.find;
+export const addStrokeNode = strokeNodes.add;
+export const insertStrokeNode = strokeNodes.insert;
+export const removeStrokeNode = strokeNodes.remove;
 
 export function documentsEqual(a: CanvasTextDocument, b: CanvasTextDocument): boolean {
   if (
-    a.version !== b.version ||
-    a.page.width !== b.page.width ||
-    a.page.height !== b.page.height ||
+    a.version !== b.version || a.page.width !== b.page.width || a.page.height !== b.page.height ||
     a.nodes.length !== b.nodes.length
   ) {
     return false;
   }
   return a.nodes.every((node, index) => {
     const other = b.nodes[index];
-    return other !== undefined && textNodesEqual(node, other);
+    return other !== undefined && nodesEqual(node, other);
   });
 }
 
@@ -246,19 +226,35 @@ export function editorStatesEqual(a: EditorState, b: EditorState): boolean {
   return documentsEqual(a.document, b.document);
 }
 
-function findTextNodeIndex(state: EditorState, id: string): number {
+function findNodeIndex(state: EditorState, id: string): number {
   return state.document.nodes.findIndex((node) => node.id === id);
 }
 
-function mutateNodes(state: EditorState, mutate: (nodes: TextNode[]) => void): EditorState {
-  const nodes = [...state.document.nodes];
+function createNodeOperations<TNode extends CanvasNode>(type: TNode["type"]) {
+  const find = (state: EditorState, id: string): TNode | undefined => {
+    const node = findNode(state, id);
+    return node?.type === type ? node as TNode : undefined;
+  };
+  return {
+    generateId: (document: CanvasTextDocument): string => generateNodeId(document, type),
+    find,
+    add: (state: EditorState, node: TNode): EditorState => addNode(state, node),
+    insert: (state: EditorState, node: TNode, index: number): EditorState =>
+      insertNode(state, node, index),
+    remove: (state: EditorState, id: string): EditorState =>
+      find(state, id) === undefined ? state : removeNode(state, id),
+  };
+}
+
+function mutateNodes(state: EditorState, mutate: (nodes: CanvasNode[]) => void): EditorState {
+  const nodes = state.document.nodes.map(copyNode);
   mutate(nodes);
   const document: CanvasTextDocument = { ...state.document, nodes };
   validateDocument(document);
   return { ...state, document };
 }
 
-function validateTextNode(node: TextNode): void {
+function validateNode(node: CanvasNode): void {
   validateDocument({
     version: CANVAS_TEXT_DOCUMENT_VERSION,
     page: { width: PAGE_WIDTH, height: PAGE_HEIGHT },
@@ -266,28 +262,29 @@ function validateTextNode(node: TextNode): void {
   });
 }
 
-function copyTextNode(node: TextNode): TextNode {
-  return { ...node };
+function copyNode<T extends CanvasNode>(node: T): T {
+  return nodeDefinitionFor(node).copy(node);
 }
 
-function textNodesEqual(a: TextNode, b: TextNode): boolean {
-  return a.id === b.id && a.type === b.type && a.x === b.x && a.y === b.y &&
-    a.text === b.text && (a.scale ?? 1) === (b.scale ?? 1);
-}
-
-function validateCoordinate(value: unknown, name: string, maximum: number, path: string): void {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    fail(`${path}.${name}`, "must be a finite number");
+function nodesEqual(a: CanvasNode, b: CanvasNode): boolean {
+  if (
+    a.id !== b.id || a.type !== b.type || a.x !== b.x || a.y !== b.y ||
+    (a.scale ?? 1) !== (b.scale ?? 1)
+  ) {
+    return false;
   }
-  if (value < 0 || value > maximum) {
-    fail(`${path}.${name}`, `must be between 0 and ${maximum}`);
-  }
+  return a.type === b.type && nodeDefinitionFor(a).equals(a, b as typeof a);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const NODE_DEFINITIONS = {
+  text: textNodeDefinition,
+  stroke: strokeNodeDefinition,
+};
+
+function nodeDefinitionFor<TNode extends CanvasNode>(node: TNode): CanvasNodeDefinition<TNode> {
+  return NODE_DEFINITIONS[node.type] as unknown as CanvasNodeDefinition<TNode>;
 }
 
-function fail(path: string, message: string): never {
-  throw new DocumentValidationError(path, message);
+function isEmptyNode(node: CanvasNode): boolean {
+  return nodeDefinitionFor(node).isEmpty(node);
 }

@@ -19,5 +19,9 @@ export {
 } from "./canvas/geometry.js";
 export * from "./objects/text-layout.js";
 export * from "./objects/text-object.js";
+export * from "./objects/stroke-object.js";
+export * from "./objects/canvas-object.js";
+export * from "./objects/canvas-tool.js";
 export * from "./objects/object-interaction.js";
+export * from "./objects/text-input-controller.js";
 export * from "./canvas/canvas-renderer.js";
