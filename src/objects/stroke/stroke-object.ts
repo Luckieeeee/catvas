@@ -1,7 +1,7 @@
-import type { Point } from "../canvas/geometry.js";
-import { MoveObjectCommand } from "../editor/object-commands.js";
-import type { StrokeNode, StrokePoint } from "../document/model.js";
-import type { CanvasObjectType, ObjectBox } from "./canvas-object.js";
+import type { Point } from "../../canvas/geometry.js";
+import { MoveObjectCommand } from "../../editor/commands/object-commands.js";
+import type { StrokeNode, StrokePoint } from "../../document/model.js";
+import type { CanvasObjectType, ObjectBox } from "../core/canvas-object.js";
 import { strokeTool } from "./stroke-tool.js";
 import {
   TEXT_BOX_BACKGROUND_COLOR,
@@ -11,7 +11,7 @@ import {
   TEXT_BOX_OUTLINE_SCREEN,
   TEXT_BOX_PADDING_SCREEN,
   TEXT_RESIZE_HANDLE_SIZE_SCREEN,
-} from "./text-object.js";
+} from "../text/text-object.js";
 
 export const STROKE_HIT_TOLERANCE_SCREEN = 8;
 

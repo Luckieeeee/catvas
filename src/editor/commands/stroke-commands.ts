@@ -5,7 +5,7 @@ import {
   type NewStrokeNode,
   type StrokeNode,
   generateStrokeNodeId,
-} from "../document/model.js";
+} from "../../document/model.js";
 import { AddObjectCommand, RemoveObjectCommand } from "./object-commands.js";
 
 export class AddStrokeCommand extends AddObjectCommand<StrokeNode> {

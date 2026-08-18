@@ -1,13 +1,13 @@
-import type { CanvasTransform, Point } from "../canvas/geometry.js";
+import type { CanvasTransform, Point } from "../../canvas/geometry.js";
 import {
   DEFAULT_STROKE_COLOR,
   DEFAULT_STROKE_WIDTH,
   type StrokeNode,
   type StrokePoint,
-} from "../document/model.js";
-import { AddStrokeCommand } from "../editor/stroke-commands.js";
-import type { TextCanvasEditor } from "../editor/editor-controller.js";
-import type { CanvasDrawSession, CanvasToolType } from "./canvas-tool.js";
+} from "../../document/model.js";
+import { AddStrokeCommand } from "../../editor/commands/stroke-commands.js";
+import type { TextCanvasEditor } from "../../editor/editor-controller.js";
+import type { CanvasDrawSession, CanvasToolType } from "../core/canvas-tool.js";
 
 class StrokeDrawSession implements CanvasDrawSession<StrokeNode> {
   readonly node: StrokeNode;

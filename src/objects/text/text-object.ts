@@ -1,7 +1,7 @@
-import { MoveObjectCommand } from "../editor/object-commands.js";
-import type { Point } from "../canvas/geometry.js";
-import type { TextNode } from "../document/model.js";
-import type { CanvasObjectType, ObjectBox } from "./canvas-object.js";
+import { MoveObjectCommand } from "../../editor/commands/object-commands.js";
+import type { Point } from "../../canvas/geometry.js";
+import type { TextNode } from "../../document/model.js";
+import type { CanvasObjectType, ObjectBox } from "../core/canvas-object.js";
 import { textTool } from "./text-tool.js";
 import {
   hitTestLabels,

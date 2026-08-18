@@ -18,7 +18,7 @@ import {
   removeTextNode,
   serializeDocument,
   validateDocument,
-} from "../dist/src/index.js";
+} from "../../dist/src/index.js";
 
 const node = (overrides = {}) => ({
   id: "text-1",

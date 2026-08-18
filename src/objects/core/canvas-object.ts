@@ -1,9 +1,9 @@
-import type { Point } from "../canvas/geometry.js";
-import type { Command } from "../editor/command.js";
-import { MoveObjectCommand } from "../editor/object-commands.js";
-import type { CanvasNode, StrokeNode, TextNode } from "../document/model.js";
-import { strokeObject } from "./stroke-object.js";
-import { textObject } from "./text-object.js";
+import type { Point } from "../../canvas/geometry.js";
+import type { Command } from "../../editor/commands/command.js";
+import { MoveObjectCommand } from "../../editor/commands/object-commands.js";
+import type { CanvasNode, StrokeNode, TextNode } from "../../document/model.js";
+import { strokeObject } from "../stroke/stroke-object.js";
+import { textObject } from "../text/text-object.js";
 import type { CanvasTool, CanvasToolType } from "./canvas-tool.js";
 
 export interface ObjectBox {

@@ -10,7 +10,7 @@ import {
   screenToWorld,
   worldToScreen,
   zoomViewport,
-} from "../dist/src/index.js";
+} from "../../dist/src/index.js";
 
 const closeTo = (actual, expected) => {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} should equal ${expected}`);

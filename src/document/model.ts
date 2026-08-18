@@ -1,6 +1,6 @@
-export * from "./canvas-node.js";
-export * from "./stroke-node.js";
-export * from "./text-node.js";
+export * from "./nodes/canvas-node.js";
+export * from "./nodes/stroke-node.js";
+export * from "./nodes/text-node.js";
 
 import {
   DocumentValidationError,
@@ -10,16 +10,16 @@ import {
   isRecord,
   validateCoordinate,
   validateScale,
-} from "./canvas-node.js";
+} from "./nodes/canvas-node.js";
 import {
   type StrokeNode,
   strokeNodeDefinition,
-} from "./stroke-node.js";
+} from "./nodes/stroke-node.js";
 import {
   type TextNode,
   type TextNodeChanges,
   textNodeDefinition,
-} from "./text-node.js";
+} from "./nodes/text-node.js";
 
 export const CANVAS_TEXT_DOCUMENT_VERSION = 1 as const;
 export const PAGE_WIDTH = 4096 as const;

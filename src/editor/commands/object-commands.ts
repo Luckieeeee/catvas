@@ -8,7 +8,7 @@ import {
   findNode,
   insertNode,
   removeNode,
-} from "../document/model.js";
+} from "../../document/model.js";
 import type { Command } from "./command.js";
 
 export abstract class AddObjectCommand<TNode extends CanvasNode> implements Command {

@@ -15,7 +15,7 @@ import {
   createEditorState,
   findTextNode,
   serializeDocument,
-} from "../dist/src/index.js";
+} from "../../dist/src/index.js";
 
 const textNode = (id, text, x = 10, y = 20) => ({ id, type: "text", x, y, text });
 const stateWith = (...nodes) => createEditorState(createDocument(nodes));

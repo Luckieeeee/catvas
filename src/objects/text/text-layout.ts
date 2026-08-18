@@ -1,5 +1,5 @@
-import type { Point } from "../canvas/geometry.js";
-import type { TextNode } from "../document/model.js";
+import type { Point } from "../../canvas/geometry.js";
+import type { TextNode } from "../../document/model.js";
 
 export const LABEL_FONT_SIZE = 64;
 export const LABEL_FONT = `${LABEL_FONT_SIZE}px sans-serif`;

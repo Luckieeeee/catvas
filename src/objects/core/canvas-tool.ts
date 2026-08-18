@@ -1,6 +1,6 @@
-import type { CanvasTransform, Point } from "../canvas/geometry.js";
-import type { CanvasNode } from "../document/model.js";
-import type { TextCanvasEditor } from "../editor/editor-controller.js";
+import type { CanvasTransform, Point } from "../../canvas/geometry.js";
+import type { CanvasNode } from "../../document/model.js";
+import type { TextCanvasEditor } from "../../editor/editor-controller.js";
 
 export type CanvasTool = CanvasNode["type"];
 

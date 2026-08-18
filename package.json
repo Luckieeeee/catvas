@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.js",
+    "test": "npm run build && node --test test/unit/*.test.js",
     "test:browser": "npm run build && playwright test",
     "demo": "npm run build && node server/app-server.js",
     "app": "npm run demo",

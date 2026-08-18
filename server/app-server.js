@@ -7,7 +7,7 @@ import {
   CanvasNotFoundError,
   CanvasStore,
   CanvasVersionConflictError,
-} from "./canvas-store.js";
+} from "./database/canvas-store.js";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const databasePath = process.env.CANVAS_DB_PATH ?? resolve(projectRoot, "data/canvases.sqlite");

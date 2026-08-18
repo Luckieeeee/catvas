@@ -1,5 +1,5 @@
-import type { TextNode } from "../document/model.js";
-import type { CanvasToolType } from "./canvas-tool.js";
+import type { TextNode } from "../../document/model.js";
+import type { CanvasToolType } from "../core/canvas-tool.js";
 
 export const textTool: CanvasToolType<TextNode> = {
   type: "text",

@@ -1,5 +1,5 @@
-import { worldToScreen, type CanvasTransform } from "../canvas/geometry.js";
-import type { EditSession, TextCanvasEditor } from "../editor/editor-controller.js";
+import { worldToScreen, type CanvasTransform } from "../../canvas/geometry.js";
+import type { EditSession, TextCanvasEditor } from "../../editor/editor-controller.js";
 import { LABEL_FONT_SIZE } from "./text-layout.js";
 import {
   LABEL_TEXT_COLOR,

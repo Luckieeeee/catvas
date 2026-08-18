@@ -19,15 +19,15 @@ import {
   canvasToolFor,
   hitTestObjects,
   objectTypeFor,
-} from "../objects/canvas-object.js";
-import { ObjectInteractionController } from "../objects/object-interaction.js";
+} from "../objects/core/canvas-object.js";
+import { ObjectInteractionController } from "../objects/core/object-interaction.js";
 import {
   activateObject,
   type CanvasTool,
   type CanvasToolType,
-} from "../objects/canvas-tool.js";
+} from "../objects/core/canvas-tool.js";
 
-export type { CanvasTool } from "../objects/canvas-tool.js";
+export type { CanvasTool } from "../objects/core/canvas-tool.js";
 
 export interface BackingStoreSize {
   readonly width: number;

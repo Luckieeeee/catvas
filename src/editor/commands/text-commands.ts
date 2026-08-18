@@ -4,7 +4,7 @@ import {
   type TextNode,
   type TextNodeChanges,
   generateTextNodeId,
-} from "../document/model.js";
+} from "../../document/model.js";
 import {
   AddObjectCommand,
   MoveObjectCommand,

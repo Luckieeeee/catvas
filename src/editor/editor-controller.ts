@@ -1,10 +1,10 @@
 import { CommandStack } from "./command-stack.js";
-import type { Command } from "./command.js";
+import type { Command } from "./commands/command.js";
 import {
   AddTextCommand,
   EditTextCommand,
   RemoveTextCommand,
-} from "./text-commands.js";
+} from "./commands/text-commands.js";
 import {
   type CanvasTextDocument,
   type TextNode,

@@ -1,4 +1,4 @@
-import { CanvasTextRenderer, TextCanvasEditor, createDocument } from "../dist/src/index.js";
+import { CanvasTextRenderer, TextCanvasEditor, createDocument } from "../../dist/src/index.js";
 import { formatDate, replaceOptions } from "./ui-utils.js";
 
 const UNTITLED_CANVAS = "Untitled canvas";

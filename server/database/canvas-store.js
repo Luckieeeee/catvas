@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { validateDocument } from "../dist/src/index.js";
+import { validateDocument } from "../../dist/src/index.js";
 
-const schema = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8");
+const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
 export class CanvasNotFoundError extends Error {
   constructor(id) {

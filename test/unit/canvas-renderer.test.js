@@ -11,7 +11,7 @@ import {
   measureTextBounds,
   screenToWorld,
   worldToScreen,
-} from "../dist/src/index.js";
+} from "../../dist/src/index.js";
 
 const fakeContext = {
   measureText(text) {

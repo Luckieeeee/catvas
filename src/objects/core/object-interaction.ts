@@ -1,23 +1,23 @@
-import type { EditSession, TextCanvasEditor } from "../editor/editor-controller.js";
-import type { CanvasNode } from "../document/model.js";
+import type { EditSession, TextCanvasEditor } from "../../editor/editor-controller.js";
+import type { CanvasNode } from "../../document/model.js";
 import {
   MAX_OBJECT_SCALE,
   MIN_OBJECT_SCALE,
-} from "../document/model.js";
-import { ScaleObjectCommand } from "../editor/object-commands.js";
+} from "../../document/model.js";
+import { ScaleObjectCommand } from "../../editor/commands/object-commands.js";
 import {
   isPointOnPage,
   type CanvasTransform,
   type Point,
-} from "../canvas/geometry.js";
+} from "../../canvas/geometry.js";
 import { objectTypeFor } from "./canvas-object.js";
 import type { CanvasDrawSession, CanvasToolType } from "./canvas-tool.js";
 import {
   TextInputController,
   type FinishInputAction,
-} from "./text-input-controller.js";
+} from "../text/text-input-controller.js";
 
-export type { FinishInputAction } from "./text-input-controller.js";
+export type { FinishInputAction } from "../text/text-input-controller.js";
 
 /** Presentation and input services the interaction controller borrows from the renderer. */
 export interface ObjectInteractionHost {

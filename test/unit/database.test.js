@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   CanvasStore,
   CanvasVersionConflictError,
-} from "../server/canvas-store.js";
+} from "../../server/database/canvas-store.js";
 
 const firstDate = new Date("2026-08-16T10:00:00.000Z");
 const secondDate = new Date("2026-08-16T10:05:00.000Z");
