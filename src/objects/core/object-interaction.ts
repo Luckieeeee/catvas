@@ -2,7 +2,7 @@ import type { EditSession, TextCanvasEditor } from "../../editor/editor-controll
 import type { CanvasNode } from "../../document/model.js";
 import { MAX_OBJECT_SCALE, MIN_OBJECT_SCALE } from "../../document/model.js";
 import { TransformObjectsCommand } from "../../editor/commands/object-commands.js";
-import { isPointOnPage, type CanvasTransform, type Point } from "../../canvas/geometry.js";
+import { clamp, isPointOnPage, type CanvasTransform, type Point } from "../../canvas/geometry.js";
 import type { SelectionBounds } from "./canvas-object.js";
 import type { CanvasDrawSession, CanvasToolType } from "./canvas-tool.js";
 import { TextInputController, type FinishInputAction } from "../text/text-input-controller.js";
@@ -368,8 +368,4 @@ function boundsBetween(start: Point, end: Point): SelectionBounds {
     right: Math.max(start.x, end.x),
     bottom: Math.max(start.y, end.y),
   };
-}
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(maximum, Math.max(minimum, value));
 }

@@ -4,8 +4,9 @@ const POLL_DELAYS = {
 };
 
 export class AgentConnectionView {
-  constructor({ root, api }) {
+  constructor({ root, api, onConnectionChange = () => {} }) {
     this.api = api;
+    this.onConnectionChange = onConnectionChange;
     this.toolButton = root.querySelector("#agent-tool");
     this.connectButton = root.querySelector("#connect-agent");
     this.connectLabel = root.querySelector("#connect-agent-label");
@@ -29,6 +30,7 @@ export class AgentConnectionView {
     this.copyFeedbackTimer = undefined;
     this.creating = false;
     this.reviewing = false;
+    this.lastConnected = undefined;
     this.revocation = Promise.resolve();
     this.events = new AbortController();
 
@@ -254,6 +256,10 @@ export class AgentConnectionView {
     this.rejectButton.disabled = this.reviewing;
     this.disconnectButton.hidden = !waiting && !connected;
     this.disconnectButton.disabled = false;
+    if (this.lastConnected !== connected) {
+      this.lastConnected = connected;
+      this.onConnectionChange(connected);
+    }
   }
 
   currentConnection(sessionId) {

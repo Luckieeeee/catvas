@@ -2,7 +2,7 @@ import type { CanvasTransform, Point } from "../../canvas/geometry.js";
 import type { CanvasNode } from "../../document/model.js";
 import type { TextCanvasEditor } from "../../editor/editor-controller.js";
 
-export type CanvasTool = CanvasNode["type"] | "select";
+export type CanvasTool = CanvasNode["type"] | "select" | "agent";
 
 export interface CanvasDrawSession<TNode extends CanvasNode = CanvasNode> {
   readonly node: Readonly<TNode>;
@@ -36,4 +36,10 @@ export function activateObject(
 export const selectionTool: CanvasToolType = {
   type: "select",
   cursor: "default",
+};
+
+/** Agent gestures are transient and are owned by the renderer capture controller. */
+export const agentTool: CanvasToolType = {
+  type: "agent",
+  cursor: "cell",
 };

@@ -4,7 +4,7 @@ import { MoveObjectCommand } from "../../editor/commands/object-commands.js";
 import type { CanvasNode, StrokeNode, TextNode } from "../../document/model.js";
 import { strokeObject } from "../stroke/stroke-object.js";
 import { textObject } from "../text/text-object.js";
-import { selectionTool, type CanvasTool, type CanvasToolType } from "./canvas-tool.js";
+import { agentTool, selectionTool, type CanvasTool, type CanvasToolType } from "./canvas-tool.js";
 
 export interface ObjectBox {
   readonly left: number;
@@ -49,6 +49,7 @@ export function objectTypeFor(node: Pick<CanvasNode, "type">): CanvasObjectType<
 
 export function canvasToolFor(type: CanvasTool | string): CanvasToolType {
   if (type === "select") return selectionTool;
+  if (type === "agent") return agentTool;
   const objectType = OBJECT_TYPES[type as CanvasNode["type"]];
   if (objectType === undefined) {
     throw new RangeError(`Unknown canvas tool ${JSON.stringify(type)}`);

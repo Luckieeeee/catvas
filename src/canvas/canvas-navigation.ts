@@ -4,6 +4,7 @@ import {
   type CanvasTransform,
   type Point,
 } from "./geometry.js";
+import { clientToLocal, isEditableTarget } from "./dom.js";
 
 export interface CanvasNavigationOptions {
   readonly canvas: HTMLCanvasElement;
@@ -130,7 +131,7 @@ export class CanvasNavigationController {
       if (point === undefined) {
         return;
       }
-      const local = this.clientToLocal(event.clientX, event.clientY);
+      const local = clientToLocal(this.options.canvas, event.clientX, event.clientY);
       point.x = local.x;
       point.y = local.y;
       this.updatePinch();
@@ -209,7 +210,10 @@ export class CanvasNavigationController {
   private readonly handleWheel = (event: WheelEvent): void => {
     this.options.onGestureStart?.();
     if (event.ctrlKey) {
-      this.zoomAt(Math.exp(-event.deltaY * 0.01), this.clientToLocal(event.clientX, event.clientY));
+      this.zoomAt(
+        Math.exp(-event.deltaY * 0.01),
+        clientToLocal(this.options.canvas, event.clientX, event.clientY),
+      );
     } else {
       const transform = this.options.getTransform();
       this.options.setTransform(panViewport(
@@ -260,7 +264,7 @@ export class CanvasNavigationController {
   }
 
   private beginTouch(event: PointerEvent): void {
-    const local = this.clientToLocal(event.clientX, event.clientY);
+    const local = clientToLocal(this.options.canvas, event.clientX, event.clientY);
     if (this.touchPoints.size === 0) {
       this.options.onGestureStart?.();
       this.touchGesturePinched = false;
@@ -363,11 +367,6 @@ export class CanvasNavigationController {
     return zoomViewport(transform, target / transform.scale, anchor);
   }
 
-  private clientToLocal(clientX: number, clientY: number): Point {
-    const rect = this.options.canvas.getBoundingClientRect();
-    return { x: clientX - rect.left, y: clientY - rect.top };
-  }
-
   private setPointerCapture(pointerId: number, captured: boolean): void {
     try {
       if (captured) {
@@ -418,10 +417,4 @@ export class CanvasNavigationController {
 
 function clientPoint(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY };
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLElement && target.isContentEditable;
 }
