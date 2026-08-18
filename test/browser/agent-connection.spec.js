@@ -107,3 +107,105 @@ test("opening another canvas through the library revokes the current agent sessi
     return response.status();
   }).toBe(410);
 });
+
+test("connected agent receives an authenticated capture and streams an accepted response", async ({ page, request }) => {
+  const title = `Agent answer ${Date.now()}`;
+  await page.getByRole("textbox", { name: "Canvas title" }).fill(title);
+  const canvas = page.getByTestId("canvas");
+  const box = await canvas.boundingBox();
+  const center = { x: box.width / 2, y: box.height / 2 };
+  await canvas.click({ position: center });
+  const input = page.getByRole("textbox", { name: "New canvas label" });
+  await input.fill("What color is a clear daytime sky?");
+  await input.press("Enter");
+
+  const { sheet, sessionUrl } = await createPrompt(page);
+  const claimResponse = request.post(`${sessionUrl}/claim-requests`, {
+    data: { identity: { id: "answering-fake", name: "Answering fake agent" } },
+  });
+  await expect(sheet.getByText("Review connection request", { exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Approve" }).click();
+  const claim = await claimResponse;
+  const { agentToken } = await claim.json();
+  await expect(sheet.getByText("Agent connected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close agent connection" }).click();
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+
+  const absolute = (point) => ({ x: box.x + point.x, y: box.y + point.y });
+  const draw = async (points) => {
+    const first = absolute(points[0]);
+    await page.mouse.move(first.x, first.y);
+    await page.mouse.down();
+    for (const point of points.slice(1)) {
+      const next = absolute(point);
+      await page.mouse.move(next.x, next.y, { steps: 2 });
+    }
+    await page.mouse.up();
+  };
+  await draw([
+    { x: center.x - 180, y: center.y - 70 },
+    { x: center.x + 180, y: center.y - 70 },
+    { x: center.x + 180, y: center.y + 70 },
+    { x: center.x - 180, y: center.y + 70 },
+    { x: center.x - 180, y: center.y - 70 },
+  ]);
+  const qx = center.x + 105;
+  const qy = center.y - 35;
+  await draw([
+    { x: qx - 18, y: qy + 8 }, { x: qx - 10, y: qy }, { x: qx + 2, y: qy - 2 },
+    { x: qx + 14, y: qy + 5 }, { x: qx + 16, y: qy + 14 },
+    { x: qx + 7, y: qy + 23 }, { x: qx, y: qy + 28 }, { x: qx, y: qy + 36 },
+  ]);
+  await draw([{ x: qx, y: qy + 50 }]);
+
+  const eventsResponse = await request.get(`${sessionUrl}/events?cursor=1&wait=7000`, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+  });
+  expect(eventsResponse.ok()).toBeTruthy();
+  const events = await eventsResponse.json();
+  const captureEvent = events.events.find((event) => event.type === "capture.request");
+  expect(captureEvent).toBeTruthy();
+  expect(captureEvent.payload.semanticContent.text).toBe("What color is a clear daytime sky?");
+  expect(captureEvent.payload.recognizedCommand).toBe("question");
+  expect(captureEvent.payload.instructions).toContain("Never reply that no question was detected.");
+
+  const unauthenticatedImage = await request.get(captureEvent.payload.imageUrl);
+  expect(unauthenticatedImage.status()).toBe(401);
+  const authenticatedImage = await request.get(captureEvent.payload.imageUrl, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+  });
+  expect(authenticatedImage.ok()).toBeTruthy();
+  expect(authenticatedImage.headers()["content-type"]).toBe("image/png");
+
+  const publish = (type, payload) => request.post(`${sessionUrl}/events`, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+    data: { type, payload: { requestId: captureEvent.payload.requestId, ...payload } },
+  });
+  await publish("capture.response.delta", { textDelta: "The sky " });
+  await publish("capture.response.delta", { textDelta: "appears blue." });
+  await publish("capture.response.completed", {});
+  await expect(page.getByRole("button", { name: "Text", exact: true })).toBeDisabled();
+
+  const side = Math.min(box.width, box.height);
+  const scale = side / 4096;
+  const offsetX = (box.width - side) / 2;
+  const offsetY = (box.height - side) / 2;
+  const responseScreen = {
+    x: offsetX + captureEvent.payload.responseAnchor.x * scale,
+    y: offsetY + captureEvent.payload.responseAnchor.y * scale,
+  };
+  await canvas.click({ position: { x: responseScreen.x + 28, y: responseScreen.y + 44 } });
+  await expect(page.getByRole("button", { name: "Text", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "Redo" })).toBeEnabled();
+  await page.getByRole("button", { name: "Redo" }).click();
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator("#save-status")).toContainText("Version 1 · Saved");
+  await page.getByRole("button", { name: "Back to your canvases" }).click();
+  const card = page.getByRole("button", { name: `Open ${title}` });
+  await expect(card).toContainText("4 items");
+  await card.click();
+  await expect(page.locator("#save-status")).toContainText("Version 1 · Saved");
+});

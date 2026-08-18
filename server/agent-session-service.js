@@ -25,6 +25,7 @@ export class AgentSessionService {
     maxEventBytes = 64 * 1_024,
     maxRetainedEvents = 1_000,
     maxLongPollMs = 25_000,
+    maxCaptureBytes = 8 * 1_024 * 1_024,
   } = {}) {
     this.clock = clock;
     this.createId = createId;
@@ -34,6 +35,7 @@ export class AgentSessionService {
     this.maxEventBytes = maxEventBytes;
     this.maxRetainedEvents = maxRetainedEvents;
     this.maxLongPollMs = maxLongPollMs;
+    this.maxCaptureBytes = maxCaptureBytes;
     this.sessions = new Map();
     this.canvasSessions = new Map();
     this.sweepTimer = setInterval(() => this.sweep(), Math.min(60_000, claimTtlMs, inactivityTtlMs));
@@ -59,6 +61,7 @@ export class AgentSessionService {
     const session = {
       id,
       canvasId: normalizedCanvasId,
+      baseUrl: normalizedBaseUrl,
       ownerToken,
       agentToken: undefined,
       claimRequest: undefined,
@@ -72,6 +75,8 @@ export class AgentSessionService {
       events: [],
       nextCursor: 1,
       waiters: new Set(),
+      captures: new Map(),
+      nextCaptureId: 1,
     };
     this.sessions.set(id, session);
     this.canvasSessions.set(normalizedCanvasId, id);
@@ -176,6 +181,49 @@ export class AgentSessionService {
     return { event };
   }
 
+  addCapture(sessionId, token, { bytes, contentType }) {
+    const session = this.requireSession(sessionId);
+    this.authenticateOwner(session, token);
+    this.requireStatus(session, "connected");
+    if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+      throw new AgentSessionError(400, "invalid_capture", "Capture image bytes are required");
+    }
+    if (bytes.length > this.maxCaptureBytes) {
+      throw new AgentSessionError(413, "capture_too_large", `Capture images must not exceed ${this.maxCaptureBytes} bytes`, {
+        maxBytes: this.maxCaptureBytes,
+      });
+    }
+    if (contentType !== "image/png") {
+      throw new AgentSessionError(415, "invalid_capture_type", "Capture images must be PNG files");
+    }
+    const id = `capture-${session.nextCaptureId++}`;
+    session.captures.set(id, {
+      bytes: Buffer.from(bytes),
+      contentType,
+      createdAt: this.now(),
+    });
+    session.lastActivityAt = this.now();
+    return {
+      capture: {
+        id,
+        imageUrl: `${session.baseUrl}/api/v1/agent-sessions/${encodeURIComponent(session.id)}/captures/${encodeURIComponent(id)}`,
+      },
+    };
+  }
+
+  getCapture(sessionId, captureId, token) {
+    const session = this.requireSession(sessionId);
+    this.authenticate(session, token);
+    this.requireStatus(session, "connected");
+    const id = validateString(captureId, "captureId", 200);
+    const capture = session.captures.get(id);
+    if (capture === undefined) {
+      throw new AgentSessionError(404, "capture_not_found", "Capture image not found");
+    }
+    session.lastActivityAt = this.now();
+    return { bytes: Buffer.from(capture.bytes), contentType: capture.contentType };
+  }
+
   getEvents(sessionId, token, { cursor, waitMs = this.maxLongPollMs, signal } = {}) {
     const session = this.requireSession(sessionId);
     this.authenticate(session, token);
@@ -257,13 +305,16 @@ export class AgentSessionService {
   close() {
     clearInterval(this.sweepTimer);
     for (const session of this.sessions.values()) {
-      const error = new AgentSessionError(503, "service_closed", "The agent session service is closing");
-      const claimRequest = session.claimRequest;
-      claimRequest?.finish(claimRequest.reject, error);
-      this.rejectWaiters(session, error);
+      this.rejectPending(session, new AgentSessionError(503, "service_closed", "The agent session service is closing"));
     }
     this.sessions.clear();
     this.canvasSessions.clear();
+  }
+
+  rejectPending(session, error) {
+    const claimRequest = session.claimRequest;
+    claimRequest?.finish(claimRequest.reject, error);
+    this.rejectWaiters(session, error);
   }
 
   requireSession(sessionId) {
@@ -373,12 +424,11 @@ export class AgentSessionService {
     session.status = status;
     session.agentToken = undefined;
     session.terminalAt = now;
+    session.captures.clear();
     if (this.canvasSessions.get(session.canvasId) === session.id) {
       this.canvasSessions.delete(session.canvasId);
     }
-    const claimRequest = session.claimRequest;
-    claimRequest?.finish(claimRequest.reject, this.terminalError(session));
-    this.rejectWaiters(session, this.terminalError(session));
+    this.rejectPending(session, this.terminalError(session));
   }
 
   terminalError(session) {
@@ -491,6 +541,12 @@ function createBootstrapPrompt(sessionUrl) {
     "The approval response returns an agentToken. Keep it in memory and use it as a bearer token to:",
     "- GET <Session URL>/events?cursor=0&wait=25000 to long-poll ordered events.",
     '- POST <Session URL>/events with {"type":"<event-type>","payload":<json>} to publish.',
+    "Canvas requests arrive as capture.request events. Fetch payload.imageUrl with the same bearer token.",
+    "If payload.semanticContent contains a recognizable question, answer it. Otherwise explain the selected content concisely.",
+    "Never reply that no question was detected.",
+    "Stream text with capture.response.delta and payload {requestId,textDelta}.",
+    "Finish with capture.response.completed and payload {requestId}; alternatively send the entire answer as payload.text on the completed event.",
+    "Report failures with capture.response.failed and payload {requestId,message}.",
     "- POST <Session URL>/disconnect to disconnect.",
     "Advance the cursor to the cursor returned by each event poll.",
   ].join("\n");

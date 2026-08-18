@@ -1,9 +1,15 @@
 import { clamp, isPointOnPage, type CanvasTransform, type Point } from "../canvas/geometry.js";
 import {
   copyCanvasNode,
+  type TextNode,
   type CanvasNode,
   type CanvasTextDocument,
 } from "../document/model.js";
+import { AddStrokeCommand, AddTextCommand } from "../editor/commands.js";
+import type { TextCanvasEditor } from "../editor/editor-controller.js";
+import { textObject } from "../objects/text/text-object.js";
+import { traceStrokePath } from "../objects/stroke/stroke-object.js";
+import { isPointInSelectionBounds } from "../objects/core/selection-presentation.js";
 import {
   objectTypeFor,
   selectionBoundsForNodes,
@@ -11,6 +17,7 @@ import {
 } from "../objects/core/canvas-object.js";
 import {
   boundsForPoints,
+  placeAgentResponse,
   plainTextForAgentNodes,
   polygonIntersectsBounds,
   recognizeAgentCommand,
@@ -18,17 +25,24 @@ import {
   suggestedAgentResponseAnchor,
   type AgentAnnotationVector,
   type AgentCapture,
+  type AgentCaptureResponder,
   type AgentCaptureImage,
+  type AgentRunState,
 } from "./agent-capture.js";
 
 interface AgentCaptureControllerOptions {
   readonly getTransform: () => CanvasTransform;
   readonly getSnapshot: () => Readonly<CanvasTextDocument>;
+  readonly controller: TextCanvasEditor;
   readonly setSelection: (ids: readonly string[]) => void;
   readonly render: () => void;
   readonly pageColor: string;
   readonly inactivityMs: number;
-  readonly onCapture?: (capture: AgentCapture) => void | Promise<void>;
+  readonly onCapture?: (
+    capture: AgentCapture,
+    responder: AgentCaptureResponder,
+  ) => void | Promise<void>;
+  readonly onRunStateChange?: (state: AgentRunState) => void;
 }
 
 interface ActiveGesture {
@@ -38,6 +52,17 @@ interface ActiveGesture {
 }
 
 const AGENT_INK_COLOR = "#5b4ff5";
+const RESPONSE_FONT_SIZE = 48;
+const RESPONSE_MAX_WIDTH = 760;
+
+interface ReviewPresentation {
+  readonly polygon: readonly Point[];
+  readonly annotationBounds: SelectionBounds;
+  readonly responseAnchor: Point;
+  previewText: string;
+  previewNode: TextNode | undefined;
+  error: string | undefined;
+}
 
 export class AgentCaptureController {
   private readonly options: AgentCaptureControllerOptions;
@@ -47,7 +72,10 @@ export class AgentCaptureController {
   private selectedNodes: CanvasNode[] = [];
   private active: ActiveGesture | undefined;
   private dispatchTimer: ReturnType<typeof setTimeout> | undefined;
-  private thinkingAnchor: Point | undefined;
+  private runState: AgentRunState = "idle";
+  private presentation: ReviewPresentation | undefined;
+  private dashOffset = 0;
+  private animationFrame: number | undefined;
   private generation = 0;
 
   constructor(options: AgentCaptureControllerOptions) {
@@ -58,11 +86,32 @@ export class AgentCaptureController {
     return this.active !== undefined;
   }
 
+  getRunState(): AgentRunState {
+    return this.runState;
+  }
+
+  acceptResponse(): boolean {
+    if (this.runState !== "review" || this.presentation?.previewNode === undefined) return false;
+    this.accept();
+    return true;
+  }
+
+  discardResponse(): boolean {
+    if (this.runState !== "review" && this.runState !== "failed") return false;
+    this.discard();
+    return true;
+  }
+
   hasDraft(): boolean {
     return this.lassoPolygon !== undefined || this.active !== undefined || this.annotations.length > 0;
   }
 
   begin(point: Point, pointerId: number): boolean {
+    if (this.runState === "review" || this.runState === "failed") {
+      if (this.hitReviewAction(point)) return true;
+      return false;
+    }
+    if (this.runState !== "idle" && this.runState !== "capturing") return false;
     const transform = this.options.getTransform();
     if (!isPointOnPage(point, transform)) return false;
     this.clearTimer();
@@ -71,6 +120,7 @@ export class AgentCaptureController {
       this.clearDraft();
     }
     this.active = { pointerId, kind, points: [{ ...point }] };
+    this.setRunState("capturing");
     this.options.render();
     return true;
   }
@@ -123,12 +173,13 @@ export class AgentCaptureController {
   }
 
   cancel(): boolean {
-    if (!this.hasDraft() && this.thinkingAnchor === undefined) return false;
+    if (!this.hasDraft() && this.runState !== "capturing") return false;
     this.generation += 1;
     this.clearTimer();
     this.active = undefined;
     this.clearDraft();
-    this.thinkingAnchor = undefined;
+    this.presentation = undefined;
+    this.setRunState("idle");
     this.options.render();
     return true;
   }
@@ -137,17 +188,19 @@ export class AgentCaptureController {
     this.generation += 1;
     this.clearTimer();
     this.active = undefined;
+    this.stopAnimation();
   }
 
   draw(context: CanvasRenderingContext2D, viewportScale: number): void {
     const activeLasso = this.active?.kind === "lasso" ? this.active.points : undefined;
-    const polygon = activeLasso ?? this.lassoPolygon;
+    const polygon = activeLasso ?? this.lassoPolygon ?? this.presentation?.polygon;
     if (polygon !== undefined) {
       drawVector(context, polygon, viewportScale, {
         color: AGENT_INK_COLOR,
         width: 2,
         dash: [7, 5],
-        close: this.lassoPolygon !== undefined,
+        close: this.lassoPolygon !== undefined || this.presentation !== undefined,
+        dashOffset: this.dashOffset,
       });
     }
     for (const annotation of this.annotations) {
@@ -159,7 +212,20 @@ export class AgentCaptureController {
     if (this.active?.kind === "annotation") {
       drawVector(context, this.active.points, viewportScale, { color: AGENT_INK_COLOR, width: 4 });
     }
-    if (this.thinkingAnchor !== undefined) drawThinkingIndicator(context, this.thinkingAnchor, viewportScale);
+    const presentation = this.presentation;
+    if (presentation !== undefined) {
+      if (presentation.previewNode !== undefined) {
+        drawPreview(context, presentation.previewNode, viewportScale);
+      }
+      if (this.runState === "thinking") {
+        drawThinkingIndicator(context, presentation.responseAnchor, viewportScale);
+      } else if (this.runState === "review") {
+        drawReviewActions(context, this.reviewActions(), viewportScale, false);
+      } else if (this.runState === "failed") {
+        drawFailure(context, presentation, viewportScale);
+        drawReviewActions(context, this.reviewActions(), viewportScale, true);
+      }
+    }
   }
 
   private nodesIntersecting(polygon: readonly Point[]): CanvasNode[] {
@@ -189,11 +255,12 @@ export class AgentCaptureController {
       points: annotation.points.map((point) => ({ ...point })),
     }));
     const selectedNodes = this.selectedNodes.map(copyCanvasNode);
+    const annotationBounds = boundsForPoints(annotations.flatMap((annotation) => annotation.points)) ?? bounds;
     const anchor = suggestedAgentResponseAnchor(
-      bounds,
+      annotationBounds,
       snapshot.page.width,
       snapshot.page.height,
-      48 / this.options.getTransform().scale,
+      64,
     );
     const croppedPng = await renderAgentCapturePng(
       snapshot,
@@ -214,17 +281,213 @@ export class AgentCaptureController {
       suggestedResponseAnchor: anchor,
       croppedPng,
     };
+    this.promoteAnnotations(annotations);
+    this.presentation = {
+      polygon: polygon.map((point) => ({ ...point })),
+      annotationBounds: { ...annotationBounds },
+      responseAnchor: anchor,
+      previewText: "",
+      previewNode: undefined,
+      error: undefined,
+    };
     this.clearDraft();
-    this.thinkingAnchor = anchor;
+    this.setRunState("thinking");
+    this.startAnimation();
     this.options.render();
+    let completed = false;
+    const responder: AgentCaptureResponder = {
+      appendText: (delta) => {
+        if (generation !== this.generation || completed || typeof delta !== "string" || delta.length === 0) return;
+        const current = this.presentation;
+        if (current === undefined) return;
+        current.previewText += delta;
+        this.updatePreview();
+        this.setRunState("streaming");
+      },
+      complete: (text) => {
+        if (generation !== this.generation || completed) return;
+        completed = true;
+        const current = this.presentation;
+        if (current === undefined) return;
+        if (text !== undefined) current.previewText = text;
+        if (current.previewText.trim().length === 0) {
+          responder.fail("The agent returned an empty response.");
+          return;
+        }
+        this.updatePreview();
+        this.setRunState("review");
+        this.stopAnimation();
+      },
+      fail: (message = "The agent could not answer this request.") => {
+        if (generation !== this.generation) return;
+        completed = true;
+        const current = this.presentation;
+        if (current === undefined) return;
+        current.error = message;
+        this.setRunState("failed");
+        this.stopAnimation();
+      },
+    };
     try {
-      await this.options.onCapture?.(capture);
-    } finally {
-      if (generation === this.generation) {
-        this.thinkingAnchor = undefined;
-        this.options.render();
+      await this.options.onCapture?.(capture, responder);
+      if (generation === this.generation && !completed) {
+        if (this.presentation?.previewText) responder.complete();
+        else this.finishRun();
       }
+    } catch (error) {
+      responder.fail(error instanceof Error ? error.message : undefined);
     }
+  }
+
+  private promoteAnnotations(annotations: readonly AgentAnnotationVector[]): void {
+    const width = 4 / this.options.getTransform().scale;
+    for (const annotation of annotations) {
+      const bounds = boundsForPoints(annotation.points);
+      if (bounds === undefined) continue;
+      const minimumX = bounds.left;
+      const minimumY = bounds.top;
+      this.options.controller.execute(new AddStrokeCommand({
+        x: minimumX,
+        y: minimumY,
+        points: annotation.points.map((point) => ({
+          x: point.x - minimumX,
+          y: point.y - minimumY,
+        })),
+        width,
+        color: AGENT_INK_COLOR,
+      }));
+    }
+  }
+
+  private updatePreview(): void {
+    const presentation = this.presentation;
+    if (presentation === undefined || presentation.previewText.length === 0) return;
+    const draft: TextNode = {
+      id: "agent-response-preview",
+      type: "text",
+      x: 0,
+      y: 0,
+      text: presentation.previewText,
+      fontFamily: "handwritten",
+      fontSize: RESPONSE_FONT_SIZE,
+      maxWidth: RESPONSE_MAX_WIDTH,
+    };
+    const scale = this.options.getTransform().scale;
+    const size = textObject.measureBox(draft, scale);
+    const snapshot = this.options.getSnapshot();
+    const placement = placeAgentResponse(
+      presentation.annotationBounds,
+      size.right - size.left,
+      size.bottom - size.top + 56 / scale,
+      snapshot.page.width,
+      snapshot.page.height,
+    );
+    presentation.previewNode = { ...draft, x: placement.x, y: placement.y };
+    this.options.render();
+  }
+
+  private hitReviewAction(point: Point): boolean {
+    for (const action of this.reviewActions()) {
+      if (!isPointInSelectionBounds(point, action.bounds)) continue;
+      if (action.kind === "accept") this.accept();
+      else this.discard();
+      return true;
+    }
+    return false;
+  }
+
+  private reviewActions(): ReviewAction[] {
+    const presentation = this.presentation;
+    if (presentation === undefined) return [];
+    const scale = this.options.getTransform().scale;
+    const preview = presentation.previewNode;
+    const previewBox = preview === undefined
+      ? undefined
+      : textObject.measureBox(preview, scale);
+    const top = (previewBox?.bottom ?? presentation.responseAnchor.y) + 12 / scale;
+    const left = previewBox?.left ?? presentation.responseAnchor.x;
+    const height = 34 / scale;
+    const gap = 8 / scale;
+    const discardWidth = 78 / scale;
+    const actions: ReviewAction[] = [];
+    if (this.runState === "review") {
+      const acceptWidth = 72 / scale;
+      actions.push({
+        kind: "accept",
+        label: "Accept",
+        bounds: { left, top, right: left + acceptWidth, bottom: top + height },
+      });
+      actions.push({
+        kind: "discard",
+        label: "Discard",
+        bounds: {
+          left: left + acceptWidth + gap,
+          top,
+          right: left + acceptWidth + gap + discardWidth,
+          bottom: top + height,
+        },
+      });
+    } else if (this.runState === "failed") {
+      actions.push({
+        kind: "discard",
+        label: "Discard",
+        bounds: { left, top, right: left + discardWidth, bottom: top + height },
+      });
+    }
+    return actions;
+  }
+
+  private accept(): void {
+    const preview = this.presentation?.previewNode;
+    if (preview === undefined || this.runState !== "review") return;
+    this.options.controller.execute(new AddTextCommand({
+      x: preview.x,
+      y: preview.y,
+      text: preview.text,
+      fontFamily: "handwritten",
+      fontSize: RESPONSE_FONT_SIZE,
+      maxWidth: RESPONSE_MAX_WIDTH,
+    }));
+    this.finishRun();
+  }
+
+  private discard(): void {
+    if (this.runState !== "review" && this.runState !== "failed") return;
+    this.finishRun();
+  }
+
+  private finishRun(): void {
+    this.generation += 1;
+    this.presentation = undefined;
+    this.stopAnimation();
+    this.setRunState("idle");
+    this.options.render();
+  }
+
+  private setRunState(state: AgentRunState): void {
+    if (state === this.runState) return;
+    this.runState = state;
+    this.options.onRunStateChange?.(state);
+    this.options.render();
+  }
+
+  private startAnimation(): void {
+    if (this.animationFrame !== undefined) return;
+    const tick = () => {
+      if (this.runState !== "thinking" && this.runState !== "streaming") {
+        this.animationFrame = undefined;
+        return;
+      }
+      this.dashOffset = (this.dashOffset - 0.8) % 12;
+      this.options.render();
+      this.animationFrame = requestAnimationFrame(tick);
+    };
+    this.animationFrame = requestAnimationFrame(tick);
+  }
+
+  private stopAnimation(): void {
+    if (this.animationFrame !== undefined) cancelAnimationFrame(this.animationFrame);
+    this.animationFrame = undefined;
   }
 
   private clearTimer(): void {
@@ -278,10 +541,9 @@ function drawVector(
   context: CanvasRenderingContext2D,
   points: readonly Point[],
   scale: number,
-  style: { readonly color: string; readonly width: number; readonly dash?: readonly number[]; readonly close?: boolean },
+  style: { readonly color: string; readonly width: number; readonly dash?: readonly number[]; readonly close?: boolean; readonly dashOffset?: number },
 ): void {
-  const first = points[0];
-  if (first === undefined) return;
+  if (points.length === 0) return;
   context.save();
   context.strokeStyle = style.color;
   context.fillStyle = style.color;
@@ -289,22 +551,13 @@ function drawVector(
   context.lineCap = "round";
   context.lineJoin = "round";
   context.setLineDash((style.dash ?? []).map((amount) => amount / scale));
-  if (points.length === 1) {
-    context.beginPath();
-    context.arc(first.x, first.y, style.width / (2 * scale), 0, Math.PI * 2);
-    context.fill();
-  } else {
-    context.beginPath();
-    context.moveTo(first.x, first.y);
-    for (const point of points.slice(1)) context.lineTo(point.x, point.y);
-    if (style.close) context.closePath();
-    context.stroke();
-  }
+  context.lineDashOffset = (style.dashOffset ?? 0) / scale;
+  traceStrokePath(context, points, style.width / (2 * scale), style.close ?? false);
   context.restore();
 }
 
 function drawThinkingIndicator(context: CanvasRenderingContext2D, anchor: Point, scale: number): void {
-  const width = 58 / scale;
+  const width = 132 / scale;
   const height = 32 / scale;
   context.save();
   context.fillStyle = "rgba(36, 35, 31, 0.9)";
@@ -312,11 +565,71 @@ function drawThinkingIndicator(context: CanvasRenderingContext2D, anchor: Point,
   context.roundRect(anchor.x, anchor.y, width, height, 12 / scale);
   context.fill();
   context.fillStyle = "#fffefa";
-  for (let index = 0; index < 3; index += 1) {
+  context.font = `${13 / scale}px sans-serif`;
+  context.textBaseline = "middle";
+  context.fillText("Agent is thinking…", anchor.x + 12 / scale, anchor.y + height / 2);
+  context.restore();
+}
+
+interface ReviewAction {
+  readonly kind: "accept" | "discard";
+  readonly label: string;
+  readonly bounds: SelectionBounds;
+}
+
+function drawPreview(context: CanvasRenderingContext2D, node: TextNode, scale: number): void {
+  const box = textObject.measureBox(node, scale);
+  context.save();
+  context.fillStyle = "rgba(91, 79, 245, 0.06)";
+  context.strokeStyle = "rgba(91, 79, 245, 0.5)";
+  context.lineWidth = 1.5 / scale;
+  context.setLineDash([6 / scale, 5 / scale]);
+  context.beginPath();
+  context.roundRect(box.left, box.top, box.right - box.left, box.bottom - box.top, 8 / scale);
+  context.fill();
+  context.stroke();
+  context.restore();
+  textObject.draw(context, node);
+}
+
+function drawReviewActions(
+  context: CanvasRenderingContext2D,
+  actions: readonly ReviewAction[],
+  scale: number,
+  failed: boolean,
+): void {
+  context.save();
+  context.font = `600 ${13 / scale}px sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  for (const action of actions) {
+    const { left, top, right, bottom } = action.bounds;
+    context.fillStyle = action.kind === "accept" && !failed ? "#5b4ff5" : "#fffefa";
+    context.strokeStyle = action.kind === "accept" && !failed ? "#5b4ff5" : "#9ca3af";
+    context.lineWidth = 1 / scale;
     context.beginPath();
-    context.arc(anchor.x + (19 + index * 10) / scale, anchor.y + 16 / scale, 2.5 / scale, 0, Math.PI * 2);
+    context.roundRect(left, top, right - left, bottom - top, 17 / scale);
     context.fill();
+    context.stroke();
+    context.fillStyle = action.kind === "accept" && !failed ? "#ffffff" : "#24231f";
+    context.fillText(action.label, (left + right) / 2, (top + bottom) / 2);
   }
   context.restore();
 }
 
+function drawFailure(
+  context: CanvasRenderingContext2D,
+  presentation: ReviewPresentation,
+  scale: number,
+): void {
+  const anchor = presentation.previewNode ?? {
+    x: presentation.responseAnchor.x,
+    y: presentation.responseAnchor.y,
+  };
+  context.save();
+  context.fillStyle = "#b42318";
+  context.font = `${14 / scale}px sans-serif`;
+  context.textBaseline = "top";
+  context.fillText(presentation.error ?? "The agent could not answer this request.", anchor.x, anchor.y);
+  context.restore();
+}

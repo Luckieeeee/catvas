@@ -155,6 +155,25 @@ creates a canvas and version 1, and every later Save appends an immutable versio
 updating the canvas's `updated_at` value. Use the canvas and version pickers to load any
 saved snapshot. The local app requires Node.js 22.5 or newer for the built-in SQLite API.
 
+### Terminal agent answers
+
+Use **Connect agent** in the demo and paste the generated bootstrap prompt into a
+terminal agent. After owner approval, the Agent tool supports the full lasso → `?` →
+streamed answer → Accept/Discard flow. A run moves through `idle`, `capturing`,
+`thinking`, `streaming`, `review`, and `failed` states. The preview is add-only and is
+not serialized; Accept commits one wrapped 48 px handwritten text object, while Discard
+commits no response object. Annotation ink is promoted to ordinary strokes when the
+request is dispatched, so undoing an accepted response leaves the user's `?` intact.
+
+The canvas publishes `capture.request` with a request ID, semantic text/object summaries,
+recognized command, suggested response anchor, and an absolute PNG URL. The URL requires
+the session bearer token. Agents stream `capture.response.delta` events with
+`{requestId,textDelta}`, then publish `capture.response.completed` with the same request
+ID (and optionally a final `text`). `capture.response.failed` accepts
+`{requestId,message}`. The generated bootstrap prompt includes the behavioral contract:
+answer recognizable questions, otherwise explain the selection concisely, and never
+respond that no question was detected.
+
 `beginCreate` and `beginEdit` return detached, frozen initial session values for a
 renderer to present. Starting a session cancels any uncommitted session. A complete
 session creates at most one command: empty new text cancels, unchanged existing text

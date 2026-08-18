@@ -54,6 +54,71 @@ export class AgentConnectionView {
     return this.revocation;
   }
 
+  async requestCapture(capture, responder) {
+    const connection = this.connection;
+    if (connection?.session.status !== "connected") {
+      throw new Error("The agent is no longer connected.");
+    }
+    const sessionId = connection.session.id;
+    const ownerToken = connection.ownerToken;
+    const requestId = crypto.randomUUID();
+    const uploaded = await this.api.uploadAgentCapture(
+      sessionId,
+      ownerToken,
+      capture.croppedPng.blob,
+    );
+    const published = await this.api.publishAgentEvent(sessionId, ownerToken, {
+      type: "capture.request",
+      payload: {
+        requestId,
+        semanticContent: {
+          text: capture.plainText,
+          objects: capture.selectedNodes.map(semanticAgentObject),
+        },
+        imageUrl: uploaded.capture.imageUrl,
+        image: {
+          url: uploaded.capture.imageUrl,
+          width: capture.croppedPng.width,
+          height: capture.croppedPng.height,
+          authentication: "Bearer session token",
+        },
+        recognizedCommand: capture.recognizedCommand ?? null,
+        responseAnchor: capture.suggestedResponseAnchor,
+        instructions: [
+          "Answer when the selection contains a recognizable question.",
+          "Otherwise explain the selected content concisely.",
+          "Never reply that no question was detected.",
+        ],
+      },
+    });
+
+    let cursor = published.event.cursor;
+    for (;;) {
+      const batch = await this.api.getAgentEvents(sessionId, ownerToken, cursor);
+      cursor = batch.cursor;
+      for (const event of batch.events) {
+        if (event.sender !== "agent" || event.payload?.requestId !== requestId) continue;
+        if (event.type === "capture.response.delta") {
+          const delta = event.payload.textDelta ?? event.payload.delta ?? event.payload.text;
+          if (typeof delta === "string") responder.appendText(delta);
+        } else if (
+          event.type === "capture.response.completed" ||
+          event.type === "capture.response.complete" ||
+          event.type === "capture.response"
+        ) {
+          responder.complete(typeof event.payload.text === "string" ? event.payload.text : undefined);
+          return;
+        } else if (
+          event.type === "capture.response.failed" ||
+          event.type === "capture.response.error"
+        ) {
+          responder.fail(typeof event.payload.message === "string" ? event.payload.message : undefined);
+          return;
+        }
+      }
+    }
+  }
+
   destroy() {
     this.contextVersion += 1;
     this.events.abort();
@@ -104,11 +169,7 @@ export class AgentConnectionView {
     if (connection === undefined) return;
     try {
       const { session } = await this.api.getAgentSession(sessionId, connection.ownerToken);
-      const current = this.currentConnection(sessionId);
-      if (current === undefined) return;
-      current.session = session;
-      this.render();
-      this.schedulePoll(POLL_DELAYS[session.status] ?? POLL_DELAYS.waiting);
+      this.adoptSession(sessionId, session);
     } catch (error) {
       if (this.currentConnection(sessionId) === undefined) return;
       this.connection = undefined;
@@ -164,11 +225,7 @@ export class AgentConnectionView {
     this.render();
     try {
       const { session } = await action(connection.session.id, connection.ownerToken);
-      const current = this.currentConnection(connection.session.id);
-      if (current === undefined) return;
-      current.session = session;
-      this.render();
-      this.schedulePoll(POLL_DELAYS[session.status] ?? POLL_DELAYS.waiting);
+      this.adoptSession(connection.session.id, session);
     } catch (error) {
       if (this.currentConnection(connection.session.id) !== undefined) this.render({ error: error.message });
     } finally {
@@ -266,6 +323,14 @@ export class AgentConnectionView {
     return this.connection?.session.id === sessionId ? this.connection : undefined;
   }
 
+  adoptSession(sessionId, session) {
+    const current = this.currentConnection(sessionId);
+    if (current === undefined) return;
+    current.session = session;
+    this.render();
+    this.schedulePoll(POLL_DELAYS[session.status] ?? POLL_DELAYS.waiting);
+  }
+
   isCurrentContext(contextVersion) {
     return this.contextVersion === contextVersion;
   }
@@ -282,4 +347,17 @@ export class AgentConnectionView {
 
 function createCanvasConnectionId() {
   return `open-${crypto.randomUUID()}`;
+}
+
+function semanticAgentObject(node) {
+  if (node.type === "text") {
+    return { id: node.id, type: node.type, text: node.text };
+  }
+  return {
+    id: node.id,
+    type: node.type,
+    pointCount: node.points.length,
+    color: node.color,
+    width: node.width,
+  };
 }

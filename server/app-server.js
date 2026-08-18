@@ -72,6 +72,25 @@ const apiRoutes = [
   },
   {
     method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/captures$/,
+    handle: async ({ params, readBinaryBody, request, token }) => [
+      201,
+      agentSessions.addCapture(params.sessionId, token, {
+        bytes: await readBinaryBody(),
+        contentType: request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase(),
+      }),
+    ],
+  },
+  {
+    method: "GET",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/captures\/(?<captureId>[^/]+)$/,
+    handle: ({ params, token }) => [
+      200,
+      { binary: agentSessions.getCapture(params.sessionId, params.captureId, token) },
+    ],
+  },
+  {
+    method: "POST",
     path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/disconnect$/,
     handle: ({ params, token }) => [200, agentSessions.disconnect(params.sessionId, token)],
   },
@@ -157,6 +176,8 @@ async function handleApi(request, response, url) {
   const [statusCode, body] = await match.route.handle({
     params: match.params,
     readBody: () => readJsonBody(request),
+    readBinaryBody: () => readBinaryBody(request),
+    request,
     signal: responseAbortSignal(response),
     token: bearerToken(request),
     url,
@@ -181,6 +202,15 @@ function sendApiResponse(response, statusCode, body) {
   if (body === undefined) {
     response.writeHead(statusCode);
     response.end();
+    return;
+  }
+  if (body?.binary !== undefined) {
+    response.writeHead(statusCode, {
+      "Content-Type": body.binary.contentType,
+      "Content-Length": body.binary.bytes.length,
+      "Cache-Control": "private, no-store",
+    });
+    response.end(body.binary.bytes);
     return;
   }
   sendJson(response, statusCode, body);
@@ -239,6 +269,19 @@ async function readJsonBody(request) {
   } catch {
     throw Object.assign(new Error("Request body must be valid JSON"), { statusCode: 400 });
   }
+}
+
+async function readBinaryBody(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 8 * 1_024 * 1_024) {
+      throw Object.assign(new Error("Request is too large"), { statusCode: 413 });
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 function handleError(response, error) {

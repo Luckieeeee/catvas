@@ -40,6 +40,29 @@ export class CanvasApi {
       keepalive,
     });
   }
+
+  uploadAgentCapture(sessionId, ownerToken, blob) {
+    return requestJson(`${agentSessionUrl(sessionId)}/captures`, {
+      method: "POST",
+      token: ownerToken,
+      headers: { "Content-Type": "image/png" },
+      body: blob,
+    });
+  }
+
+  publishAgentEvent(sessionId, ownerToken, message) {
+    return requestJson(`${agentSessionUrl(sessionId)}/events`, {
+      method: "POST",
+      token: ownerToken,
+      json: message,
+    });
+  }
+
+  getAgentEvents(sessionId, ownerToken, cursor, wait = 25_000) {
+    return requestJson(`${agentSessionUrl(sessionId)}/events?cursor=${encodeURIComponent(cursor)}&wait=${encodeURIComponent(wait)}`, {
+      token: ownerToken,
+    });
+  }
 }
 
 async function requestJson(url, { json, token, headers, ...options } = {}) {

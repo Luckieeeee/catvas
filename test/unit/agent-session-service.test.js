@@ -210,3 +210,27 @@ test("agent disconnect and owner revocation make credentials unusable", async (t
     (error) => error.code === "session_revoked",
   );
 });
+
+test("capture images require session authentication and are cleared on termination", async (t) => {
+  const { service } = createHarness();
+  t.after(() => service.close());
+  const { created, claimed } = await createAndClaim(service);
+  const stored = service.addCapture(created.session.id, created.ownerToken, {
+    bytes: Buffer.from("png bytes"),
+    contentType: "image/png",
+  });
+  assert.match(stored.capture.imageUrl, /\/captures\/capture-1$/);
+  assert.throws(
+    () => service.getCapture(created.session.id, "capture-1", "wrong"),
+    (error) => error.code === "invalid_token",
+  );
+  assert.equal(
+    service.getCapture(created.session.id, "capture-1", claimed.agentToken).bytes.toString(),
+    "png bytes",
+  );
+  service.disconnect(created.session.id, claimed.agentToken);
+  assert.throws(
+    () => service.getCapture(created.session.id, "capture-1", created.ownerToken),
+    (error) => error.code === "session_disconnected",
+  );
+});

@@ -83,7 +83,7 @@ test("agent lasso captures full semantics, question ink, and a bounded clean PNG
     recognizedCommand: "question",
     polygonClosed: true,
     pngType: "image/png",
-    persistedNodeIds: ["partial", "outside"],
+    persistedNodeIds: ["partial", "outside", "stroke-1", "stroke-2"],
   });
   expect(Math.max(result.pngWidth, result.pngHeight)).toBeLessThanOrEqual(1600);
 });
@@ -131,4 +131,107 @@ test("Escape cancels draft lasso and annotations before dispatch", async ({ page
     return captureCount;
   });
   expect(captures).toBe(0);
+});
+
+test("streams an add-only response, accepts it, and undoes only the response", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "600px";
+    canvas.style.height = "500px";
+    document.body.append(canvas);
+    const controller = new EditorController({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [{ id: "question", type: "text", x: 1500, y: 1500, text: "What is two plus two?" }],
+    });
+    const states = [];
+    let resolveReview;
+    const review = new Promise((resolve) => { resolveReview = resolve; });
+    const renderer = new CanvasTextRenderer({
+      canvas,
+      controller,
+      initialTool: "agent",
+      agentInactivityMs: 20,
+      onAgentRunStateChange: (state) => {
+        states.push(state);
+        if (state === "review") resolveReview();
+      },
+      onAgentCapture: async (capture, responder) => {
+        if (capture.recognizedCommand === "question") {
+          responder.appendText("Two plus ");
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          responder.appendText("two is four.");
+        } else {
+          responder.appendText("This selection contains a math prompt.");
+        }
+        responder.complete();
+      },
+    });
+    const transform = renderer.getTransform();
+    const rect = canvas.getBoundingClientRect();
+    const dispatch = (type, point, pointerId) => {
+      const screen = worldToScreen(point, transform);
+      canvas.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        pointerId,
+        pointerType: "mouse",
+        button: 0,
+        clientX: rect.left + screen.x,
+        clientY: rect.top + screen.y,
+      }));
+    };
+    const stroke = (points, pointerId) => {
+      dispatch("pointerdown", points[0], pointerId);
+      for (const point of points.slice(1)) dispatch("pointermove", point, pointerId);
+      dispatch("pointerup", points.at(-1), pointerId);
+    };
+    stroke([
+      { x: 1400, y: 1400 }, { x: 2400, y: 1400 },
+      { x: 2400, y: 1800 }, { x: 1400, y: 1800 }, { x: 1400, y: 1400 },
+    ], 51);
+    stroke([
+      { x: 1850, y: 1470 }, { x: 1880, y: 1445 }, { x: 1920, y: 1445 },
+      { x: 1950, y: 1470 }, { x: 1940, y: 1500 }, { x: 1905, y: 1520 },
+      { x: 1900, y: 1550 },
+    ], 52);
+    stroke([{ x: 1900, y: 1600 }], 53);
+
+    await review;
+    const beforeAccept = controller.toJSON();
+    const accepted = renderer.acceptAgentResponse();
+    const acceptedDocument = controller.toJSON();
+    const response = acceptedDocument.nodes.at(-1);
+    const loaded = new EditorController(acceptedDocument);
+    const reloaded = loaded.toJSON();
+    controller.undo();
+    const undone = controller.toJSON();
+    loaded.destroy();
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return {
+      states,
+      beforeAcceptTypes: beforeAccept.nodes.map((node) => node.type),
+      accepted,
+      response,
+      reloaded,
+      undoneTypes: undone.nodes.map((node) => node.type),
+      undoneTexts: undone.nodes.filter((node) => node.type === "text").map((node) => node.text),
+    };
+  });
+
+  expect(result.states).toEqual(expect.arrayContaining(["capturing", "thinking", "streaming", "review", "idle"]));
+  expect(result.beforeAcceptTypes).toEqual(["text", "stroke", "stroke"]);
+  expect(result.accepted).toBe(true);
+  expect(result.response).toMatchObject({
+    type: "text",
+    text: "Two plus two is four.",
+    fontFamily: "handwritten",
+    fontSize: 48,
+    maxWidth: 760,
+  });
+  expect(result.reloaded.nodes.at(-1)).toEqual(result.response);
+  expect(result.undoneTypes).toEqual(["text", "stroke", "stroke"]);
+  expect(result.undoneTexts).toEqual(["What is two plus two?"]);
 });

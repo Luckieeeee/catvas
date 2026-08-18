@@ -1,5 +1,4 @@
 import {
-  AddTextCommand,
   CanvasTextRenderer,
   TextCanvasEditor,
   createDocument,
@@ -27,6 +26,7 @@ export class CanvasEditorView {
       agent: root.querySelector("#agent-tool"),
     };
     this.operationInProgress = false;
+    this.agentRunState = "idle";
 
     this.editor = new TextCanvasEditor();
     this.renderer = new CanvasTextRenderer({
@@ -35,7 +35,8 @@ export class CanvasEditorView {
       onChange: () => this.updateStatus(),
       ...canvasTheme(),
       onToolChange: (tool) => this.updateToolState(tool),
-      onAgentCapture: (capture) => this.respondToAgentCapture(capture),
+      onAgentCapture: (capture, responder) => this.respondToAgentCapture(capture, responder),
+      onAgentRunStateChange: (state) => this.setAgentRunState(state),
     });
     this.agentConnectionView = new AgentConnectionView({
       root: document,
@@ -148,8 +149,9 @@ export class CanvasEditorView {
   }
 
   updateStatus() {
-    this.undoButton.disabled = !this.editor.canUndo() || this.operationInProgress;
-    this.redoButton.disabled = !this.editor.canRedo() || this.operationInProgress;
+    const agentBusy = this.agentRunState !== "idle";
+    this.undoButton.disabled = !this.editor.canUndo() || this.operationInProgress || agentBusy;
+    this.redoButton.disabled = !this.editor.canRedo() || this.operationInProgress || agentBusy;
     this.historyStatus.textContent = `${this.editor.canUndo() ? "Undo available" : "Nothing to undo"} · ${
       this.editor.canRedo() ? "Redo available" : "Nothing to redo"
     }`;
@@ -209,24 +211,19 @@ export class CanvasEditorView {
     this.titleInput.select();
   }
 
-  async respondToAgentCapture(capture) {
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    const subject = capture.plainText.trim();
-    const response = capture.recognizedCommand === "question"
-      ? subject === ""
-        ? "Fake agent: What would you like to know about this area?"
-        : `Fake agent: “${truncate(subject, 90)}” is a thoughtful question to explore.`
-      : subject === ""
-        ? "Fake agent: I captured this area and its annotation."
-        : `Fake agent: I captured “${truncate(subject, 90)}”.`;
-    this.editor.execute(new AddTextCommand({
-      x: capture.suggestedResponseAnchor.x,
-      y: capture.suggestedResponseAnchor.y,
-      text: response,
-      fontFamily: "handwritten",
-      fontSize: 48,
-      maxWidth: 760,
-    }));
+  async respondToAgentCapture(capture, responder) {
+    await this.agentConnectionView.requestCapture(capture, responder);
+  }
+
+  setAgentRunState(state) {
+    this.agentRunState = state;
+    const busy = state !== "idle";
+    for (const [name, button] of Object.entries(this.toolButtons)) {
+      if (name !== "agent") button.disabled = busy;
+    }
+    this.saveButton.disabled = busy || this.operationInProgress;
+    this.titleInput.disabled = busy;
+    this.updateStatus();
   }
 
   updateToolState(tool) {
@@ -236,8 +233,4 @@ export class CanvasEditorView {
       button.setAttribute("aria-pressed", String(active));
     }
   }
-}
-
-function truncate(value, length) {
-  return value.length <= length ? value : `${value.slice(0, length - 1)}…`;
 }

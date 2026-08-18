@@ -77,8 +77,7 @@ export const strokeObject: CanvasObjectType<StrokeNode> = {
 };
 
 export function drawStroke(context: CanvasRenderingContext2D, node: Readonly<StrokeNode>): void {
-  const first = node.points[0];
-  if (first === undefined) return;
+  if (node.points.length === 0) return;
   const scale = node.scale ?? 1;
   context.save();
   context.translate(node.x, node.y);
@@ -88,20 +87,28 @@ export function drawStroke(context: CanvasRenderingContext2D, node: Readonly<Str
   context.lineWidth = node.width;
   context.lineCap = "round";
   context.lineJoin = "round";
-  if (node.points.length === 1) {
-    context.beginPath();
-    context.arc(first.x, first.y, node.width / 2, 0, Math.PI * 2);
-    context.fill();
-  } else {
-    context.beginPath();
-    context.moveTo(first.x, first.y);
-    for (let index = 1; index < node.points.length; index += 1) {
-      const point = node.points[index];
-      if (point !== undefined) context.lineTo(point.x, point.y);
-    }
-    context.stroke();
-  }
+  traceStrokePath(context, node.points, node.width / 2);
   context.restore();
+}
+
+export function traceStrokePath(
+  context: CanvasRenderingContext2D,
+  points: readonly Point[],
+  dotRadius: number,
+  close = false,
+): void {
+  const first = points[0];
+  if (first === undefined) return;
+  context.beginPath();
+  if (points.length === 1) {
+    context.arc(first.x, first.y, dotRadius, 0, Math.PI * 2);
+    context.fill();
+    return;
+  }
+  context.moveTo(first.x, first.y);
+  for (const point of points.slice(1)) context.lineTo(point.x, point.y);
+  if (close) context.closePath();
+  context.stroke();
 }
 
 function distanceToSegment(point: Point, start: StrokePoint, end: StrokePoint): number {

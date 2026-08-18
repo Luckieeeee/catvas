@@ -1,9 +1,10 @@
-import type { Point } from "../canvas/geometry.js";
+import { clamp, type Point } from "../canvas/geometry.js";
 import type { CanvasNode } from "../document/model.js";
 import {
   boundsIntersect,
   type SelectionBounds,
 } from "../objects/core/canvas-object.js";
+import { isPointInSelectionBounds } from "../objects/core/selection-presentation.js";
 
 export type AgentCommand = "question";
 
@@ -31,6 +32,61 @@ export interface AgentCapture {
   readonly recognizedCommand: AgentCommand | undefined;
   readonly suggestedResponseAnchor: Point;
   readonly croppedPng: AgentCaptureImage;
+}
+
+export type AgentRunState =
+  | "idle"
+  | "capturing"
+  | "thinking"
+  | "streaming"
+  | "review"
+  | "failed";
+
+export interface AgentCaptureResponder {
+  /** Appends a streamed text fragment to the add-only preview. */
+  appendText(delta: string): void;
+  /** Finishes the response. A final full text value may replace streamed text. */
+  complete(text?: string): void;
+  /** Presents a recoverable inline failure state. */
+  fail(message?: string): void;
+}
+
+export interface AgentResponsePlacement {
+  readonly x: number;
+  readonly y: number;
+  readonly direction: "right" | "left" | "below" | "clamped";
+}
+
+/** Places a response beside its annotation, preferring right, then left, then below. */
+export function placeAgentResponse(
+  annotation: SelectionBounds,
+  responseWidth: number,
+  responseHeight: number,
+  pageWidth: number,
+  pageHeight: number,
+  gap = 64,
+  margin = 24,
+): AgentResponsePlacement {
+  const width = Math.max(0, responseWidth);
+  const height = Math.max(0, responseHeight);
+  const top = clamp(annotation.top, margin, Math.max(margin, pageHeight - height - margin));
+  const right = annotation.right + gap;
+  if (right + width <= pageWidth - margin) return { x: right, y: top, direction: "right" };
+
+  const left = annotation.left - gap - width;
+  if (left >= margin) return { x: left, y: top, direction: "left" };
+
+  const below = annotation.bottom + gap;
+  const belowX = clamp(annotation.left, margin, Math.max(margin, pageWidth - width - margin));
+  if (below + height <= pageHeight - margin) {
+    return { x: belowX, y: below, direction: "below" };
+  }
+
+  return {
+    x: clamp(right, margin, Math.max(margin, pageWidth - width - margin)),
+    y: clamp(annotation.top, margin, Math.max(margin, pageHeight - height - margin)),
+    direction: "clamped",
+  };
 }
 
 export function simplifyAgentGesture(
@@ -82,7 +138,7 @@ export function polygonIntersectsBounds(
   const polygonBounds = boundsForPoints(polygon);
   if (polygonBounds === undefined || !boundsIntersect(polygonBounds, bounds)) return false;
 
-  if (polygon.some((point) => pointInBounds(point, bounds))) return true;
+  if (polygon.some((point) => isPointInSelectionBounds(point, bounds))) return true;
   const corners: Point[] = [
     { x: bounds.left, y: bounds.top },
     { x: bounds.right, y: bounds.top },
@@ -261,11 +317,6 @@ function distanceToSegment(point: Point, start: Point, end: Point): number {
     ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy),
   ));
   return Math.hypot(point.x - start.x - amount * dx, point.y - start.y - amount * dy);
-}
-
-function pointInBounds(point: Point, bounds: SelectionBounds): boolean {
-  return point.x >= bounds.left && point.x <= bounds.right &&
-    point.y >= bounds.top && point.y <= bounds.bottom;
 }
 
 function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {

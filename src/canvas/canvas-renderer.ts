@@ -39,7 +39,11 @@ import {
 } from "../objects/core/selection-presentation.js";
 import { loadHandwrittenFont } from "../objects/text/text-layout.js";
 import { AgentCaptureController } from "../agent/agent-capture-controller.js";
-import type { AgentCapture } from "../agent/agent-capture.js";
+import type {
+  AgentCapture,
+  AgentCaptureResponder,
+  AgentRunState,
+} from "../agent/agent-capture.js";
 
 export type { CanvasTool } from "../objects/core/canvas-tool.js";
 
@@ -62,7 +66,11 @@ export interface CanvasTextRendererOptions {
   readonly onToolChange?: (tool: CanvasTool) => void;
   readonly onChange?: (document: Readonly<CanvasTextDocument>) => void;
   /** Called after two seconds without additional agent annotation ink. */
-  readonly onAgentCapture?: (capture: AgentCapture) => void | Promise<void>;
+  readonly onAgentCapture?: (
+    capture: AgentCapture,
+    responder: AgentCaptureResponder,
+  ) => void | Promise<void>;
+  readonly onAgentRunStateChange?: (state: AgentRunState) => void;
   /** Primarily useful for deterministic integration tests. Defaults to 2000 ms. */
   readonly agentInactivityMs?: number;
 }
@@ -172,6 +180,7 @@ export class CanvasTextRenderer {
       render: () => this.render(),
     });
     this.agentCapture = new AgentCaptureController({
+      controller: this.controller,
       getTransform: () => this.transform,
       getSnapshot: () => this.cachedSnapshot,
       setSelection: (ids) => this.setSelection(ids),
@@ -179,6 +188,9 @@ export class CanvasTextRenderer {
       pageColor: this.pageColor,
       inactivityMs: options.agentInactivityMs ?? 2_000,
       ...(options.onAgentCapture === undefined ? {} : { onCapture: options.onAgentCapture }),
+      ...(options.onAgentRunStateChange === undefined
+        ? {}
+        : { onRunStateChange: options.onAgentRunStateChange }),
     });
     this.agentInteraction = {
       beginDrag: (point, pointerId) => this.agentCapture.begin(
@@ -261,7 +273,20 @@ export class CanvasTextRenderer {
     return this.activeTool.type;
   }
 
+  getAgentRunState(): AgentRunState {
+    return this.agentCapture.getRunState();
+  }
+
+  acceptAgentResponse(): boolean {
+    return this.agentCapture.acceptResponse();
+  }
+
+  discardAgentResponse(): boolean {
+    return this.agentCapture.discardResponse();
+  }
+
   setTool(tool: CanvasTool): void {
+    if (this.agentCapture.getRunState() !== "idle" && tool !== "agent") return;
     const nextTool = canvasToolFor(tool);
     if (nextTool === this.activeTool) return;
     this.interaction.finishInput("commit");
@@ -334,11 +359,13 @@ export class CanvasTextRenderer {
   }
 
   undo(): void {
+    if (this.agentCapture.getRunState() !== "idle") return;
     this.interaction.finishInput("commit");
     this.controller.undo();
   }
 
   redo(): void {
+    if (this.agentCapture.getRunState() !== "idle") return;
     this.interaction.finishInput("commit");
     this.controller.redo();
   }

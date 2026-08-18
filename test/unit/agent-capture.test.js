@@ -5,6 +5,7 @@ import {
   boundsForPoints,
   plainTextForAgentNodes,
   polygonIntersectsBounds,
+  placeAgentResponse,
   recognizeAgentCommand,
   simplifyAgentGesture,
   suggestedAgentResponseAnchor,
@@ -47,5 +48,20 @@ test("response anchors prefer right, then below, while remaining on-page", () =>
   assert.deepEqual(
     suggestedAgentResponseAnchor({ left: 850, top: 100, right: 990, bottom: 200 }, 1000, 1000),
     { x: 850, y: 248 },
+  );
+});
+
+test("response placement tries right, left, and below before clamping", () => {
+  assert.deepEqual(
+    placeAgentResponse({ left: 100, top: 100, right: 200, bottom: 200 }, 300, 100, 1000, 1000),
+    { x: 264, y: 100, direction: "right" },
+  );
+  assert.deepEqual(
+    placeAgentResponse({ left: 700, top: 100, right: 900, bottom: 200 }, 300, 100, 1000, 1000),
+    { x: 336, y: 100, direction: "left" },
+  );
+  assert.deepEqual(
+    placeAgentResponse({ left: 200, top: 100, right: 800, bottom: 200 }, 300, 100, 1000, 1000),
+    { x: 200, y: 264, direction: "below" },
   );
 });
