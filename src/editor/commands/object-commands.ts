@@ -2,6 +2,7 @@ import {
   type CanvasNode,
   type EditorState,
   type ObjectNodeChanges,
+  TEXT_NODE_STYLE_KEYS,
   type TextNodeChanges,
   addNode,
   editNode,
@@ -49,12 +50,18 @@ export class UpdateObjectCommand implements Command {
     if (next === state) {
       return state;
     }
-    this.previous ??= {
+    const previous: Record<string, unknown> = {
       ...(this.changes.x === undefined ? {} : { x: current.x }),
       ...(this.changes.y === undefined ? {} : { y: current.y }),
       ...("text" in this.changes && current.type === "text" ? { text: current.text } : {}),
       ...("scale" in this.changes ? { scale: current.scale } : {}),
     };
+    if (current.type === "text") {
+      for (const key of TEXT_NODE_STYLE_KEYS) {
+        if (key in this.changes) previous[key] = current[key];
+      }
+    }
+    this.previous ??= previous as ObjectNodeChanges | TextNodeChanges;
     return next;
   }
 

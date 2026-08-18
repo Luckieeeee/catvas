@@ -7,21 +7,23 @@ import {
 } from "./commands/text-commands.js";
 import {
   type CanvasTextDocument,
+  type TextNodeStyle,
   type TextNode,
   createDocument,
   createEditorState,
+  definedTextNodeStyle,
   findTextNode,
   validateDocument,
 } from "../document/model.js";
 
-export interface CreateEditSession {
+export interface CreateEditSession extends TextNodeStyle {
   readonly kind: "create";
   readonly x: number;
   readonly y: number;
   readonly text: "";
 }
 
-export interface ExistingEditSession {
+export interface ExistingEditSession extends TextNodeStyle {
   readonly kind: "edit";
   readonly id: string;
   readonly x: number;
@@ -77,7 +79,7 @@ export interface TextCanvasEditor {
   loadJSON(value: unknown): void;
   toJSON(): CanvasTextDocument;
 
-  beginCreate(x: number, y: number): EditSession;
+  beginCreate(x: number, y: number, style?: TextNodeStyle): EditSession;
   beginEdit(id: string): EditSession;
   commitEdit(text: string): void;
   cancelEdit(): void;
@@ -143,10 +145,16 @@ export class EditorController implements TextCanvasEditor {
     return cloneValue(this.commands.state.document);
   }
 
-  beginCreate(x: number, y: number): EditSession {
+  beginCreate(x: number, y: number, style: TextNodeStyle = {}): EditSession {
     this.assertMutable();
-    validateCreatePosition(x, y);
-    return this.replaceActiveSession({ kind: "create", x, y, text: "" });
+    validateCreatePosition(x, y, style);
+    return this.replaceActiveSession({
+      kind: "create",
+      x,
+      y,
+      text: "",
+      ...definedTextNodeStyle(style),
+    });
   }
 
   beginEdit(id: string): EditSession {
@@ -360,12 +368,18 @@ function sessionFromNode(node: TextNode): ExistingEditSession {
     y: node.y,
     text: node.text,
     ...(node.scale === undefined ? {} : { scale: node.scale }),
+    ...definedTextNodeStyle(node),
   };
 }
 
 function editCommand(session: EditSession, text: string): Command | undefined {
   if (session.kind === "create") {
-    return new AddTextCommand({ x: session.x, y: session.y, text });
+    return new AddTextCommand({
+      x: session.x,
+      y: session.y,
+      text,
+      ...definedTextNodeStyle(session),
+    });
   }
   if (text.length === 0) {
     return new RemoveTextCommand(session.id);
@@ -382,11 +396,11 @@ function createCommandStack(value: unknown): CommandStack {
   return new CommandStack(createEditorState(document));
 }
 
-function validateCreatePosition(x: number, y: number): void {
+function validateCreatePosition(x: number, y: number, style: TextNodeStyle): void {
   // Reuse the model boundary so coordinates have exactly the same semantics as commands.
   validateDocument({
     ...createDocument(),
-    nodes: [{ id: "session", type: "text", x, y, text: "session" }],
+    nodes: [{ id: "session", type: "text", x, y, text: "session", ...style }],
   });
 }
 

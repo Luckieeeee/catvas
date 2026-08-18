@@ -3,6 +3,7 @@ import {
   type NewTextNode,
   type TextNode,
   type TextNodeChanges,
+  definedTextNodeStyle,
   generateTextNodeId,
 } from "../../document/model.js";
 import {
@@ -29,6 +30,7 @@ export class AddTextCommand extends AddObjectCommand<TextNode> {
       x: this.input.x,
       y: this.input.y,
       text: this.input.text,
+      ...definedTextNodeStyle(this.input),
       ...(this.input.scale === undefined || this.input.scale === 1
         ? {} : { scale: this.input.scale }),
     };

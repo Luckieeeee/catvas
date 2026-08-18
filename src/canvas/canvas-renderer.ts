@@ -1,6 +1,7 @@
 import type {
   CanvasNode,
   CanvasTextDocument,
+  TextNodeStyle,
 } from "../document/model.js";
 import type {
   TextCanvasEditor,
@@ -35,6 +36,7 @@ import {
   hitTestSelectionHandle,
   isPointInSelectionBounds,
 } from "../objects/core/selection-presentation.js";
+import { loadHandwrittenFont } from "../objects/text/text-layout.js";
 
 export type { CanvasTool } from "../objects/core/canvas-tool.js";
 
@@ -52,6 +54,8 @@ export interface CanvasTextRendererOptions {
   readonly pageColor?: string;
   readonly boundaryColor?: string;
   readonly initialTool?: CanvasTool;
+  /** Optional style applied to text created by page clicks. */
+  readonly newTextStyle?: TextNodeStyle;
   readonly onToolChange?: (tool: CanvasTool) => void;
   readonly onChange?: (document: Readonly<CanvasTextDocument>) => void;
 }
@@ -90,6 +94,7 @@ export class CanvasTextRenderer {
   private readonly boundaryColor: string;
   private readonly onChange: ((document: Readonly<CanvasTextDocument>) => void) | undefined;
   private readonly onToolChange: ((tool: CanvasTool) => void) | undefined;
+  private readonly newTextStyle: TextNodeStyle;
   private readonly eventController = new AbortController();
   private readonly navigation: CanvasNavigationController;
   private readonly resizeObserver: ResizeObserver;
@@ -113,6 +118,7 @@ export class CanvasTextRenderer {
     this.boundaryColor = options.boundaryColor ?? "#a8adb7";
     this.onChange = options.onChange;
     this.onToolChange = options.onToolChange;
+    this.newTextStyle = { ...options.newTextStyle };
     this.activeTool = canvasToolFor(options.initialTool ?? "text");
 
     const context = this.canvas.getContext("2d");
@@ -194,6 +200,9 @@ export class CanvasTextRenderer {
     this.resize();
     this.applySelectionCursor();
     this.onChange?.(this.cachedSnapshot);
+    void loadHandwrittenFont().then(() => {
+      if (!this.destroyed) this.refreshPresentation();
+    }).catch(() => undefined);
   }
 
   getTransform(): CanvasTransform {
@@ -354,7 +363,11 @@ export class CanvasTextRenderer {
     const hit = this.hitTestAtWorldPoint(world);
     if (hit === undefined) {
       this.setSelection([]);
-      this.activeTool.create?.(this.controller, world);
+      if (this.activeTool.type === "text") {
+        this.controller.beginCreate(world.x, world.y, this.newTextStyle);
+      } else {
+        this.activeTool.create?.(this.controller, world);
+      }
     } else {
       const onlySelected = this.getSelectedNodeId();
       if (onlySelected !== hit.id || !activateObject(this.activeTool, this.controller, hit)) {

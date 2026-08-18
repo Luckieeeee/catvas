@@ -17,9 +17,9 @@ import {
 import { textTool } from "./text-tool.js";
 import {
   hitTestLabels,
-  LABEL_FONT,
-  LABEL_FONT_SIZE,
-  measureTextBounds,
+  layoutText,
+  textCanvasFont,
+  textFontSize,
 } from "./text-layout.js";
 
 export const TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN = 16;
@@ -40,9 +40,15 @@ interface TextObjectBox extends ObjectBox {
 }
 
 export interface TextCanvasObjectType extends CanvasObjectType<TextNode> {
-  applyStyle(context: CanvasRenderingContext2D): void;
+  applyStyle(
+    context: CanvasRenderingContext2D,
+    node?: Pick<TextNode, "fontFamily" | "fontSize">,
+  ): void;
   measureBox(
-    node: Pick<TextNode, "x" | "y" | "text" | "scale">,
+    node: Pick<
+      TextNode,
+      "x" | "y" | "text" | "scale" | "fontFamily" | "fontSize" | "maxWidth"
+    >,
     scale: number,
   ): TextObjectBox;
   /** Backward-compatible text-list hit test. */
@@ -58,8 +64,8 @@ export const textObject: TextCanvasObjectType = {
   type: "text",
   tool: textTool,
 
-  applyStyle(context) {
-    context.font = LABEL_FONT;
+  applyStyle(context, node = {}) {
+    context.font = textCanvasFont(node);
     context.fontKerning = "normal";
     context.textAlign = "left";
     context.textBaseline = "alphabetic";
@@ -71,9 +77,11 @@ export const textObject: TextCanvasObjectType = {
     context.save();
     context.translate(node.x, node.y);
     context.scale(scale, scale);
-    this.applyStyle(context);
-    const bounds = measureTextBounds(context, { x: 0, y: 0, text: node.text });
-    context.fillText(node.text, 0, bounds.baseline);
+    this.applyStyle(context, node);
+    const layout = layoutText(context, node);
+    for (const line of layout.lines) {
+      context.fillText(line.text, 0, line.baseline);
+    }
     context.restore();
   },
 
@@ -81,10 +89,16 @@ export const textObject: TextCanvasObjectType = {
     const context = getMeasurementContext();
     const border = TEXT_BOX_BORDER_SCREEN / scale;
     const padding = TEXT_BOX_PADDING_SCREEN / scale;
-    const measured = context.measureText(node.text || " ").width;
+    const layout = layoutText(context, { ...node, text: node.text || " " });
     const objectScale = node.scale ?? 1;
-    const contentWidth = Math.max(TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN / scale, measured * objectScale);
-    const contentHeight = LABEL_FONT_SIZE * objectScale;
+    const measuredWidth = node.maxWidth ?? layout.width;
+    const contentWidth = Math.max(
+      TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN / scale,
+      measuredWidth * objectScale,
+    );
+    const contentHeight = (
+      textFontSize(node) + Math.max(0, layout.lines.length - 1) * layout.lineHeight
+    ) * objectScale;
     return {
       left: node.x - padding - border,
       top: node.y - padding - border,
@@ -151,7 +165,7 @@ function getMeasurementContext(): CanvasRenderingContext2D {
     if (context === null) {
       throw new Error("Canvas 2D is not available for text measurement");
     }
-    context.font = LABEL_FONT;
+    textObject.applyStyle(context);
     measurementContext = context;
   }
   return measurementContext;

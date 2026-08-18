@@ -111,6 +111,31 @@ test("text scale is optional for older documents and validated when present", ()
   }
 });
 
+test("optional text style fields validate and round-trip without a version change", () => {
+  const styled = node({
+    text: "A wrapped handwritten response",
+    fontFamily: "handwritten",
+    fontSize: 48,
+    maxWidth: 320,
+  });
+  const document = createDocument([styled]);
+  assert.equal(document.version, 1);
+  assert.deepEqual(deserializeDocument(serializeDocument(document)).nodes[0], styled);
+
+  for (const changes of [
+    { fontFamily: "serif" },
+    { fontSize: 0 },
+    { fontSize: Number.NaN },
+    { maxWidth: -1 },
+    { maxWidth: Number.POSITIVE_INFINITY },
+  ]) {
+    assert.throws(
+      () => validateDocument({ ...createDocument(), nodes: [node(changes)] }),
+      DocumentValidationError,
+    );
+  }
+});
+
 test("duplicate IDs are rejected", () => {
   assert.throws(
     () => validateDocument({

@@ -66,8 +66,10 @@ The backing bitmap follows the canvas viewport and `devicePixelRatio`; it is nev
 to the 4096 × 4096 page. One uniform transform initially fits and centers the page, then
 preserves its world-space center and relative zoom across `ResizeObserver` updates. Hold
 Space and drag to pan. Touchscreen pinch and trackpad pinch zoom around the gesture anchor.
-Labels render in document order as normal-weight, left-aligned `64px sans-serif`; measured
-ascent converts each stored top-left position to a Canvas baseline. Mouse-wheel and
+Labels without style fields render exactly as before: normal-weight, left-aligned
+`64px sans-serif`. Styled labels can use a bundled handwritten face, another font size,
+hard line breaks, and width-constrained wrapping. Measured ascent converts each stored
+top-left position to a Canvas baseline. Mouse-wheel and
 trackpad scrolling pan the viewport. Pointer hit testing uses measured bounds in reverse
 document order plus a forgiving fixed-size screen margin around each text box. Click a
 label or its nearby hit area to select it, drag the selection to move it, and
@@ -110,11 +112,27 @@ These functions are immutable, validate non-finite geometry, and have no DOM or 
 API dependencies. Viewport state is deliberately separate from the serialized document
 and command history.
 
-Click empty page space to create a label, or double-click a label to edit it. The overlay
-is a native single-line `<input>`, preserving browser clipboard, selection, IME, and
-mobile keyboard behavior. Enter and blur commit, Escape cancels, and a guarded teardown
-prevents Enter followed by blur from committing twice. Empty new text cancels; empty
-edited text removes the label.
+Click empty page space to create a label, or double-click a label to edit it. Legacy
+single-line labels use the same native `<input>`. A label with `maxWidth` or a hard line
+break uses a positioned `<textarea>` with matching font, width, scale, and multiline
+height. Enter inserts a line break in the textarea; Ctrl+Enter or Cmd+Enter commits it.
+Blur commits and Escape cancels both editors. Empty new text cancels; empty edited text
+removes the label.
+
+Applications can style click-created text through `newTextStyle`, or pass the same style
+to `beginCreate` / `AddTextCommand`:
+
+```ts
+const renderer = new CanvasTextRenderer({
+  canvas,
+  controller,
+  newTextStyle: {
+    fontFamily: "handwritten",
+    fontSize: 48,
+    maxWidth: 480,
+  },
+});
+```
 
 Keyboard history shortcuts are Cmd+Z / Cmd+Shift+Z on macOS and Ctrl+Z / Ctrl+Y /
 Ctrl+Shift+Z on Windows and Linux. The documented active-edit policy is **commit first,
@@ -178,6 +196,9 @@ interface TextNode {
   readonly y: number;
   readonly text: string;
   readonly scale?: number; // Defaults to 1 for existing documents.
+  readonly fontFamily?: "sans" | "handwritten"; // Defaults to "sans".
+  readonly fontSize?: number; // Defaults to 64.
+  readonly maxWidth?: number; // Optional wrapping width in page units.
 }
 
 interface StrokeNode {
@@ -193,8 +214,9 @@ interface StrokeNode {
 ```
 
 Documents accept text and stroke nodes with unique, non-empty IDs and finite anchors in
-page bounds. Strokes require at least one finite relative point, a supported width, and a
-non-empty color. `serializeDocument` and `deserializeDocument` validate at the
+page bounds. Optional text sizes and wrapping widths must be positive finite numbers.
+Strokes require at least one finite relative point, a supported width, and a non-empty
+color. `serializeDocument` and `deserializeDocument` validate at the
 boundary. Unknown fields are preserved by serialization so compatible extension data can
 round-trip without loss.
 
@@ -222,9 +244,14 @@ Playwright smoke tests cover create → export → load → edit → undo/redo, 
 empty text, cancellation, blur, clipboard paste, IME composition, and the active-edit
 history policy.
 
+## Bundled font
+
+- `PatrickHand-Regular.woff2` is bundled under the SIL Open Font License 1.1; its
+  `OFL.txt` is shipped beside the font asset.
+
 ## Limitations
 
-- Labels use one font, weight, color, and single-line style; each label can be uniformly scaled.
+- Labels use one weight and color; each label can be uniformly scaled.
 - Exact glyph bounds and fallback behavior depend on browser font metrics.
 - The canvas has an accessible name and the native input is accessible while editing,
   but existing canvas labels have only partial screen-reader accessibility.

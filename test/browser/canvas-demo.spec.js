@@ -566,3 +566,93 @@ test("resizes a selected label from its handle as one undoable command", async (
   expect(result.undone).toBe(1);
   expect(result.redone).toBeCloseTo(2, 5);
 });
+
+test("creates and edits wrapped handwritten text with a multiline textarea", async ({ page }) => {
+  await page.evaluate(async () => {
+    const {
+      CanvasTextRenderer,
+      EditorController,
+      loadHandwrittenFont,
+    } = await import("/dist/src/index.js");
+    await loadHandwrittenFont();
+    const canvas = document.createElement("canvas");
+    canvas.dataset.testid = "multiline-canvas";
+    canvas.style.width = "600px";
+    canvas.style.height = "400px";
+    document.body.append(canvas);
+    const controller = new EditorController();
+    const renderer = new CanvasTextRenderer({ canvas, controller });
+    controller.beginCreate(500, 600, {
+      fontFamily: "handwritten",
+      fontSize: 48,
+      maxWidth: 260,
+    });
+    window.multilineHarness = { canvas, controller, renderer };
+  });
+
+  const input = page.locator('textarea[aria-label="New canvas label"]');
+  await expect(input).toBeVisible();
+  await expect(input).toHaveCSS("font-family", /Canvas Patrick Hand/);
+  await input.fill("First line");
+  await input.press("Enter");
+  await input.type("Second line that wraps");
+  await expect(input).toHaveValue("First line\nSecond line that wraps");
+  await input.press("Control+Enter");
+  await expect(input).toHaveCount(0);
+
+  const created = await page.evaluate(async () => {
+    const { textObject } = await import("/dist/src/index.js");
+    const { controller } = window.multilineHarness;
+    const node = controller.toJSON().nodes[0];
+    const box = textObject.measureBox(node, 1);
+    return {
+      node,
+      boxHeight: box.contentHeight,
+      hitSecondLine: textObject.hitTest(
+        [node],
+        { x: node.x + 10, y: node.y + 100 },
+        undefined,
+        1,
+      )?.id,
+      fontReady: document.fonts.check('16px "Canvas Patrick Hand"'),
+    };
+  });
+  expect(created.node).toMatchObject({
+    text: "First line\nSecond line that wraps",
+    fontFamily: "handwritten",
+    fontSize: 48,
+    maxWidth: 260,
+  });
+  expect(created.boxHeight).toBeGreaterThan(48);
+  expect(created.hitSecondLine).toBe("text-1");
+  expect(created.fontReady).toBe(true);
+
+  await page.evaluate(() => window.multilineHarness.controller.beginEdit("text-1"));
+  const edit = page.locator('textarea[aria-label="Edit canvas label"]');
+  await expect(edit).toHaveValue("First line\nSecond line that wraps");
+  await edit.fill("Edited response that still wraps");
+  await edit.press("Control+Enter");
+
+  const history = await page.evaluate(async () => {
+    const { EditorController, MoveTextCommand } = await import("/dist/src/index.js");
+    const { canvas, controller, renderer } = window.multilineHarness;
+    controller.execute(new MoveTextCommand("text-1", 800, 900));
+    const moved = controller.toJSON();
+    controller.undo();
+    const undone = controller.toJSON();
+    controller.redo();
+    const redone = controller.toJSON();
+    const loaded = new EditorController(redone);
+    const reloaded = loaded.toJSON();
+    loaded.destroy();
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    delete window.multilineHarness;
+    return { moved, undone, redone, reloaded };
+  });
+  expect(history.moved.nodes[0].x).toBe(800);
+  expect(history.undone.nodes[0].x).toBe(500);
+  expect(history.redone).toEqual(history.moved);
+  expect(history.reloaded).toEqual(history.redone);
+});

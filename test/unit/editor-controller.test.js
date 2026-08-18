@@ -35,6 +35,35 @@ test("a create session commits one add command and can be undone in one step", (
   assert.equal(editor.canUndo(), false);
 });
 
+test("styled create and edit sessions retain multiline presentation fields", () => {
+  const editor = new EditorController();
+  const style = { fontFamily: "handwritten", fontSize: 48, maxWidth: 300 };
+  assert.deepEqual(editor.beginCreate(100, 200, style), {
+    kind: "create",
+    x: 100,
+    y: 200,
+    text: "",
+    ...style,
+  });
+  editor.commitEdit("A response that wraps");
+  assert.deepEqual(editor.toJSON().nodes[0], {
+    id: "text-1",
+    type: "text",
+    x: 100,
+    y: 200,
+    text: "A response that wraps",
+    ...style,
+  });
+  assert.deepEqual(editor.beginEdit("text-1"), {
+    kind: "edit",
+    id: "text-1",
+    x: 100,
+    y: 200,
+    text: "A response that wraps",
+    ...style,
+  });
+});
+
 test("editing captures initial UI values and commits one edit or remove", () => {
   const editor = new EditorController(createDocument([textNode("a", "before", 4, 5)]));
   assert.deepEqual(editor.beginEdit("a"), {

@@ -37,6 +37,41 @@ test("add undo restores exact state and redo reapplies the same node ID", () => 
   assert.equal(command.nodeId, "text-5");
 });
 
+test("styled wrapped text is preserved through add, edit, undo, and redo", () => {
+  const stack = new CommandStack(stateWith());
+  stack.execute(new AddTextCommand({
+    x: 100,
+    y: 200,
+    text: "First response",
+    fontFamily: "handwritten",
+    fontSize: 48,
+    maxWidth: 320,
+  }));
+  const added = stack.state.document.nodes[0];
+  assert.deepEqual(added, {
+    id: "text-1",
+    type: "text",
+    x: 100,
+    y: 200,
+    text: "First response",
+    fontFamily: "handwritten",
+    fontSize: 48,
+    maxWidth: 320,
+  });
+
+  stack.execute(new EditTextCommand("text-1", {
+    text: "Edited\nresponse",
+    fontSize: 56,
+    maxWidth: undefined,
+  }));
+  assert.equal(stack.state.document.nodes[0].maxWidth, undefined);
+  assert.equal(stack.state.document.nodes[0].fontSize, 56);
+  stack.undo();
+  assert.deepEqual(stack.state.document.nodes[0], added);
+  stack.redo();
+  assert.equal(stack.state.document.nodes[0].text, "Edited\nresponse");
+});
+
 test("stroke add, move, and scale share reversible object commands", () => {
   const stack = new CommandStack(stateWith());
   const add = new AddStrokeCommand({

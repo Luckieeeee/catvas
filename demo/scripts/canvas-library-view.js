@@ -1,4 +1,10 @@
 import { formatDate } from "./ui-utils.js";
+import {
+  drawStroke,
+  loadHandwrittenFont,
+  textFontSize,
+  textObject,
+} from "../../dist/src/index.js";
 
 export class CanvasLibraryView {
   constructor({ root, api, onCreate, onOpen }) {
@@ -71,6 +77,7 @@ export class CanvasLibraryView {
 
   async loadPreview(card, canvas) {
     const { savedVersion } = await this.api.getCanvas(canvas.id);
+    await loadHandwrittenFont().catch(() => undefined);
     renderDocumentPreview(card.querySelector("canvas"), savedVersion.document);
     const count = savedVersion.document.nodes.length;
     card.querySelector(".card-detail").textContent = `${count} ${count === 1 ? "item" : "items"} · Version ${canvas.currentVersion}`;
@@ -138,36 +145,24 @@ function renderDocumentPreview(canvas, documentSnapshot) {
   context.beginPath();
   context.rect(pageX, pageY, pageSize, pageSize);
   context.clip();
-  context.fillStyle = "#22211e";
-  context.textBaseline = "top";
   for (const node of documentSnapshot.nodes) {
     const objectScale = node.scale ?? 1;
     if (node.type === "text") {
-      context.fillStyle = "#22211e";
-      context.font = `${Math.max(6, 64 * scale * objectScale)}px sans-serif`;
-      context.fillText(node.text, pageX + node.x * scale, pageY + node.y * scale);
+      const { scale: _scale, ...unscaledNode } = node;
+      const previewNode = {
+        ...unscaledNode,
+        x: pageX + node.x * scale,
+        y: pageY + node.y * scale,
+        fontSize: Math.max(6, textFontSize(node) * scale * objectScale),
+        ...(node.maxWidth === undefined ? {} : { maxWidth: node.maxWidth * scale * objectScale }),
+      };
+      textObject.draw(context, previewNode);
       continue;
     }
-    const first = node.points[0];
-    if (first === undefined) continue;
     context.save();
-    context.translate(pageX + node.x * scale, pageY + node.y * scale);
-    context.scale(scale * objectScale, scale * objectScale);
-    context.strokeStyle = node.color;
-    context.fillStyle = node.color;
-    context.lineWidth = node.width;
-    context.lineCap = "round";
-    context.lineJoin = "round";
-    if (node.points.length === 1) {
-      context.beginPath();
-      context.arc(first.x, first.y, node.width / 2, 0, Math.PI * 2);
-      context.fill();
-    } else {
-      context.beginPath();
-      context.moveTo(first.x, first.y);
-      node.points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
-      context.stroke();
-    }
+    context.translate(pageX, pageY);
+    context.scale(scale, scale);
+    drawStroke(context, node);
     context.restore();
   }
   context.restore();

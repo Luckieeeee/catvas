@@ -16,6 +16,7 @@ import {
   strokeNodeDefinition,
 } from "./nodes/stroke-node.js";
 import {
+  TEXT_NODE_STYLE_KEYS,
   type TextNode,
   type TextNodeChanges,
   textNodeDefinition,
@@ -170,11 +171,16 @@ export function editNode(
   if ("text" in changes && previous.type !== "text") {
     return state;
   }
-  const updatedValue = { ...previous, ...changes } as CanvasNode & { scale?: number | undefined };
+  const updatedValue = { ...previous, ...changes } as Record<string, unknown>;
   if ("scale" in changes && changes.scale === undefined) {
     delete updatedValue.scale;
   }
-  const updated = updatedValue as CanvasNode;
+  for (const key of TEXT_NODE_STYLE_KEYS) {
+    if (key in changes && (changes as TextNodeChanges)[key] === undefined) {
+      delete updatedValue[key];
+    }
+  }
+  const updated = updatedValue as unknown as CanvasNode;
   validateNode(updated);
   if (nodesEqual(previous, updated)) {
     return state;

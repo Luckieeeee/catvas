@@ -8,6 +8,7 @@ import {
   computeFitTransform,
   hitTestLabels,
   isPointOnPage,
+  layoutText,
   measureTextBounds,
   screenToWorld,
   worldToScreen,
@@ -102,4 +103,34 @@ test("overlapping labels hit-test in reverse document render order", () => {
   ];
   assert.equal(hitTestLabels(fakeContext, nodes, { x: 110, y: 110 })?.id, "top");
   assert.equal(hitTestLabels(fakeContext, nodes, { x: 10, y: 10 }), undefined);
+});
+
+test("text layout honors hard breaks, width wrapping, and multiline hit bounds", () => {
+  const node = {
+    id: "wrapped",
+    type: "text",
+    x: 100,
+    y: 200,
+    text: "aa bb\ncc",
+    maxWidth: 70,
+  };
+  const layout = layoutText(fakeContext, node);
+  assert.deepEqual(layout.lines.map(({ text }) => text), ["aa", "bb", "cc"]);
+  assert.equal(layout.width, 64);
+  assert.equal(layout.lines[1].baseline, 48 + 64 * 1.2);
+  assert.equal(measureTextBounds(fakeContext, node).bottom, 200 + 64 + 2 * 64 * 1.2);
+  assert.equal(hitTestLabels(fakeContext, [node], { x: 110, y: 330 })?.id, "wrapped");
+});
+
+test("styled measurement restores a caller-owned canvas font", () => {
+  const context = {
+    ...fakeContext,
+    font: "13px serif",
+  };
+  layoutText(context, {
+    text: "handwritten",
+    fontFamily: "handwritten",
+    fontSize: 40,
+  });
+  assert.equal(context.font, "13px serif");
 });
