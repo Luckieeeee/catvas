@@ -1,6 +1,7 @@
 import { CanvasTextRenderer, TextCanvasEditor, createDocument } from "../../dist/src/index.js";
 import { AgentConnectionView } from "./agent-connection-view.js";
 import { formatDate } from "./ui-utils.js";
+import { canvasTheme } from "./theme.js";
 
 const UNTITLED_CANVAS = "Untitled";
 
@@ -26,9 +27,7 @@ export class CanvasEditorView {
       canvas: this.canvas,
       controller: this.editor,
       onChange: () => this.updateStatus(),
-      backgroundColor: "#e9e7e1",
-      pageColor: "#fffefa",
-      boundaryColor: "#cbc8be",
+      ...canvasTheme(),
       onToolChange: (tool) => this.updateToolState(tool),
     });
     this.agentConnectionView = new AgentConnectionView({

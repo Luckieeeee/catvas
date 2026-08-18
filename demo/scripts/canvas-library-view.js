@@ -1,4 +1,5 @@
 import { formatDate } from "./ui-utils.js";
+import { previewTheme } from "./theme.js";
 import {
   drawStroke,
   loadHandwrittenFont,
@@ -127,7 +128,8 @@ function renderDocumentPreview(canvas, documentSnapshot) {
   canvas.height = Math.round(height * ratio);
   const context = canvas.getContext("2d");
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.fillStyle = "#dedbd3";
+  const theme = previewTheme();
+  context.fillStyle = theme.backdrop;
   context.fillRect(0, 0, width, height);
 
   const padding = 12;
@@ -135,10 +137,10 @@ function renderDocumentPreview(canvas, documentSnapshot) {
   const pageX = (width - pageSize) / 2;
   const pageY = (height - pageSize) / 2;
   const scale = pageSize / documentSnapshot.page.width;
-  context.shadowColor = "rgba(30, 29, 25, 0.12)";
+  context.shadowColor = theme.shadow;
   context.shadowBlur = 8;
   context.shadowOffsetY = 2;
-  context.fillStyle = "#fffefa";
+  context.fillStyle = theme.page;
   context.fillRect(pageX, pageY, pageSize, pageSize);
   context.shadowColor = "transparent";
   context.save();
