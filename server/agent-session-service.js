@@ -56,13 +56,12 @@ export class AgentSessionService {
     const now = this.now();
     const id = this.createId();
     const ownerToken = this.createToken();
-    const claimToken = this.createToken();
     const session = {
       id,
       canvasId: normalizedCanvasId,
       ownerToken,
-      claimToken,
       agentToken: undefined,
+      claimRequest: undefined,
       status: "waiting",
       identity: undefined,
       createdAt: now,
@@ -81,38 +80,84 @@ export class AgentSessionService {
     return {
       session: this.describe(session),
       ownerToken,
-      bootstrapPrompt: createBootstrapPrompt(sessionUrl, claimToken),
+      bootstrapPrompt: createBootstrapPrompt(sessionUrl),
     };
   }
 
-  claim(sessionId, claimToken, identity) {
+  requestClaim(sessionId, identity, { signal } = {}) {
     const session = this.requireSession(sessionId);
     if (session.status === "connected") {
       throw new AgentSessionError(409, "duplicate_claim", "This agent session has already been claimed");
     }
     this.requireStatus(session, "waiting");
-    if (!tokensEqual(session.claimToken, claimToken)) {
-      throw new AgentSessionError(401, "invalid_token", "The one-time claim token is invalid");
+    if (session.claimRequest !== undefined) {
+      throw new AgentSessionError(409, "claim_request_exists", "An agent is already waiting for approval");
     }
 
     const normalizedIdentity = validateIdentity(identity);
+    return new Promise((resolve, reject) => {
+      const request = {
+        identity: normalizedIdentity,
+        resolve,
+        reject,
+        finish: undefined,
+        abort: undefined,
+      };
+      request.finish = (action, value) => {
+        if (session.claimRequest !== request) return;
+        session.claimRequest = undefined;
+        signal?.removeEventListener("abort", request.abort);
+        action(value);
+      };
+      request.abort = () => request.finish(
+        reject,
+        new AgentSessionError(499, "request_aborted", "The claim request was aborted"),
+      );
+      session.claimRequest = request;
+      signal?.addEventListener("abort", request.abort, { once: true });
+      if (signal?.aborted) request.abort();
+    });
+  }
+
+  approveClaim(sessionId, ownerToken) {
+    const session = this.requireSession(sessionId);
+    this.authenticateOwner(session, ownerToken);
+    this.requireStatus(session, "waiting");
+    const request = session.claimRequest;
+    if (request === undefined) {
+      throw new AgentSessionError(409, "no_claim_request", "No agent is waiting for approval");
+    }
+
     const now = this.now();
     session.status = "connected";
-    session.identity = normalizedIdentity;
+    session.identity = request.identity;
     session.connectedAt = now;
     session.lastActivityAt = now;
-    session.claimToken = undefined;
     session.agentToken = this.createToken();
     this.appendEvent(session, {
       type: "agent.connected",
-      payload: { identity: normalizedIdentity },
+      payload: { identity: session.identity },
       sender: "system",
     });
 
-    return {
+    const agentToken = session.agentToken;
+    request.finish(() => request.resolve({
       session: this.describe(session),
-      agentToken: session.agentToken,
-    };
+      agentToken,
+    }));
+    return { session: this.describe(session) };
+  }
+
+  rejectClaim(sessionId, ownerToken) {
+    const session = this.requireSession(sessionId);
+    this.authenticateOwner(session, ownerToken);
+    this.requireStatus(session, "waiting");
+    const request = session.claimRequest;
+    if (request === undefined) {
+      throw new AgentSessionError(409, "no_claim_request", "No agent is waiting for approval");
+    }
+    request.finish(request.reject, new AgentSessionError(403, "claim_rejected", "The canvas owner rejected the claim request"));
+    return { session: this.describe(session) };
   }
 
   getSession(sessionId, token) {
@@ -191,9 +236,7 @@ export class AgentSessionService {
 
   revoke(sessionId, ownerToken) {
     const session = this.requireSession(sessionId);
-    if (!tokensEqual(session.ownerToken, ownerToken)) {
-      throw new AgentSessionError(401, "invalid_token", "The canvas owner token is invalid");
-    }
+    this.authenticateOwner(session, ownerToken);
     if (session.status === "revoked") return;
     if (TERMINAL_STATUSES.has(session.status)) {
       throw this.terminalError(session);
@@ -214,7 +257,10 @@ export class AgentSessionService {
   close() {
     clearInterval(this.sweepTimer);
     for (const session of this.sessions.values()) {
-      this.rejectWaiters(session, new AgentSessionError(503, "service_closed", "The agent session service is closing"));
+      const error = new AgentSessionError(503, "service_closed", "The agent session service is closing");
+      const claimRequest = session.claimRequest;
+      claimRequest?.finish(claimRequest.reject, error);
+      this.rejectWaiters(session, error);
     }
     this.sessions.clear();
     this.canvasSessions.clear();
@@ -237,6 +283,12 @@ export class AgentSessionService {
     if (tokensEqual(session.ownerToken, token)) return "owner";
     if (session.agentToken !== undefined && tokensEqual(session.agentToken, token)) return "agent";
     throw new AgentSessionError(401, "invalid_token", "The session token is invalid");
+  }
+
+  authenticateOwner(session, token) {
+    if (!tokensEqual(session.ownerToken, token)) {
+      throw new AgentSessionError(401, "invalid_token", "The canvas owner token is invalid");
+    }
   }
 
   requireStatus(session, status) {
@@ -319,12 +371,13 @@ export class AgentSessionService {
 
   terminate(session, status, now = this.now()) {
     session.status = status;
-    session.claimToken = undefined;
     session.agentToken = undefined;
     session.terminalAt = now;
     if (this.canvasSessions.get(session.canvasId) === session.id) {
       this.canvasSessions.delete(session.canvasId);
     }
+    const claimRequest = session.claimRequest;
+    claimRequest?.finish(claimRequest.reject, this.terminalError(session));
     this.rejectWaiters(session, this.terminalError(session));
   }
 
@@ -348,6 +401,7 @@ export class AgentSessionService {
       connectedAt: toIso(session.connectedAt),
       lastActivityAt: toIso(session.lastActivityAt),
       latestCursor: session.nextCursor - 1,
+      pendingIdentity: session.claimRequest?.identity,
     };
   }
 
@@ -425,18 +479,16 @@ function tokensEqual(expected, received) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function createBootstrapPrompt(sessionUrl, claimToken) {
+function createBootstrapPrompt(sessionUrl) {
   return [
     "Connect to this local Canvas agent session.",
     "",
     `Session URL: ${sessionUrl}`,
-    `One-time 256-bit claim token: ${claimToken}`,
     "",
-    "Claim the session by POSTing JSON to <Session URL>/claim with this header:",
-    `Authorization: Bearer ${claimToken}`,
-    "",
+    "Request access by POSTing JSON to <Session URL>/claim-requests.",
     'Body: {"identity":{"id":"<stable-agent-id>","name":"<display name>"}}',
-    "The claim response returns an agentToken. Use that bearer token to:",
+    "Keep the request open while the canvas owner reviews and approves it.",
+    "The approval response returns an agentToken. Keep it in memory and use it as a bearer token to:",
     "- GET <Session URL>/events?cursor=0&wait=25000 to long-poll ordered events.",
     '- POST <Session URL>/events with {"type":"<event-type>","payload":<json>} to publish.',
     "- POST <Session URL>/disconnect to disconnect.",

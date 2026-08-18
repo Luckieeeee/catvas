@@ -22,16 +22,18 @@ function createHarness(options = {}) {
   };
 }
 
-function createAndClaim(service, canvasId = "canvas-1") {
+async function createAndClaim(service, canvasId = "canvas-1") {
   const created = service.createSession({ canvasId, baseUrl: "http://127.0.0.1:4173" });
-  const claimed = service.claim(created.session.id, "token-2", {
+  const claim = service.requestClaim(created.session.id, {
     id: "terminal-1",
     name: "Fake terminal agent",
   });
+  service.approveClaim(created.session.id, created.ownerToken);
+  const claimed = await claim;
   return { created, claimed };
 }
 
-test("creates a per-canvas session and accepts its one-time claim token", (t) => {
+test("requires owner approval and keeps credentials out of the bootstrap prompt", async (t) => {
   const { service } = createHarness();
   t.after(() => service.close());
   const created = service.createSession({
@@ -41,33 +43,55 @@ test("creates a per-canvas session and accepts its one-time claim token", (t) =>
 
   assert.equal(created.session.status, "waiting");
   assert.equal(created.ownerToken, "token-1");
-  assert.match(created.bootstrapPrompt, /One-time 256-bit claim token: token-2/);
+  assert.doesNotMatch(created.bootstrapPrompt, /token-\d|Authorization:|claim token/iu);
+  assert.match(created.bootstrapPrompt, /claim-requests/);
   assert.throws(
     () => service.createSession({ canvasId: "canvas-1", baseUrl: "http://localhost:4173" }),
     (error) => error instanceof AgentSessionError && error.code === "canvas_session_exists",
   );
-  assert.throws(
-    () => service.claim(created.session.id, "wrong", { id: "fake", name: "Fake" }),
-    (error) => error.code === "invalid_token",
-  );
 
-  const claimed = service.claim(created.session.id, "token-2", {
+  const claim = service.requestClaim(created.session.id, {
     id: "terminal-1",
     name: "Fake terminal agent",
   });
+  assert.equal(
+    service.getSession(created.session.id, created.ownerToken).session.pendingIdentity.name,
+    "Fake terminal agent",
+  );
+  assert.throws(
+    () => service.approveClaim(created.session.id, "wrong"),
+    (error) => error.code === "invalid_token",
+  );
+
+  service.approveClaim(created.session.id, created.ownerToken);
+  const claimed = await claim;
   assert.equal(claimed.session.status, "connected");
   assert.equal(claimed.session.identity.name, "Fake terminal agent");
-  assert.equal(claimed.agentToken, "token-3");
+  assert.equal(claimed.session.pendingIdentity, undefined);
+  assert.equal(claimed.agentToken, "token-2");
   assert.throws(
-    () => service.claim(created.session.id, "token-2", { id: "again", name: "Again" }),
+    () => service.requestClaim(created.session.id, { id: "again", name: "Again" }),
     (error) => error.code === "duplicate_claim",
   );
+});
+
+test("allows the owner to reject a claim request", async (t) => {
+  const { service } = createHarness();
+  t.after(() => service.close());
+  const created = service.createSession({ canvasId: "canvas-1", baseUrl: "http://localhost:4173" });
+  const claim = service.requestClaim(created.session.id, { id: "agent", name: "Agent" });
+  const rejected = assert.rejects(claim, (error) => error.code === "claim_rejected");
+
+  const result = service.rejectClaim(created.session.id, created.ownerToken);
+  await rejected;
+  assert.equal(result.session.status, "waiting");
+  assert.equal(result.session.pendingIdentity, undefined);
 });
 
 test("exchanges ordered events and wakes long polls", async (t) => {
   const { service } = createHarness();
   t.after(() => service.close());
-  const { created, claimed } = createAndClaim(service);
+  const { created, claimed } = await createAndClaim(service);
 
   const initial = await service.getEvents(created.session.id, claimed.agentToken, { cursor: 0, waitMs: 0 });
   assert.deepEqual(initial.events.map((event) => event.type), ["agent.connected"]);
@@ -100,7 +124,7 @@ test("exchanges ordered events and wakes long polls", async (t) => {
 test("aborts pending event polls without ending the session", async (t) => {
   const { service } = createHarness();
   t.after(() => service.close());
-  const { created, claimed } = createAndClaim(service);
+  const { created, claimed } = await createAndClaim(service);
   const controller = new AbortController();
   const poll = service.getEvents(created.session.id, claimed.agentToken, {
     cursor: 1,
@@ -118,10 +142,10 @@ test("aborts pending event polls without ending the session", async (t) => {
   assert.equal(published.event.cursor, 2);
 });
 
-test("rejects stale cursors, future cursors, and oversized events", (t) => {
+test("rejects stale cursors, future cursors, and oversized events", async (t) => {
   const { service } = createHarness({ maxRetainedEvents: 2, maxEventBytes: 80 });
   t.after(() => service.close());
-  const { created, claimed } = createAndClaim(service);
+  const { created, claimed } = await createAndClaim(service);
   service.publish(created.session.id, claimed.agentToken, { type: "one", payload: 1 });
   service.publish(created.session.id, claimed.agentToken, { type: "two", payload: 2 });
   service.publish(created.session.id, claimed.agentToken, { type: "three", payload: 3 });
@@ -143,19 +167,21 @@ test("rejects stale cursors, future cursors, and oversized events", (t) => {
   );
 });
 
-test("expires unclaimed and inactive sessions and releases the canvas", (t) => {
+test("expires unclaimed and inactive sessions and releases the canvas", async (t) => {
   const { service, advance } = createHarness({ claimTtlMs: 100, inactivityTtlMs: 200 });
   t.after(() => service.close());
 
   const waiting = service.createSession({ canvasId: "canvas-1", baseUrl: "http://localhost:4173" });
   advance(100);
   assert.throws(
-    () => service.claim(waiting.session.id, "token-2", { id: "late", name: "Late" }),
+    () => service.requestClaim(waiting.session.id, { id: "late", name: "Late" }),
     (error) => error.code === "session_expired",
   );
 
   const created = service.createSession({ canvasId: "canvas-1", baseUrl: "http://localhost:4173" });
-  const claimed = service.claim(created.session.id, "token-4", { id: "agent", name: "Agent" });
+  const claim = service.requestClaim(created.session.id, { id: "agent", name: "Agent" });
+  service.approveClaim(created.session.id, created.ownerToken);
+  const claimed = await claim;
   advance(200);
   assert.throws(
     () => service.getSession(created.session.id, claimed.agentToken),
@@ -166,10 +192,10 @@ test("expires unclaimed and inactive sessions and releases the canvas", (t) => {
   assert.equal(replacement.session.status, "waiting");
 });
 
-test("agent disconnect and owner revocation make credentials unusable", (t) => {
+test("agent disconnect and owner revocation make credentials unusable", async (t) => {
   const { service } = createHarness();
   t.after(() => service.close());
-  const { created, claimed } = createAndClaim(service);
+  const { created, claimed } = await createAndClaim(service);
   const ended = service.disconnect(created.session.id, claimed.agentToken);
   assert.equal(ended.session.status, "disconnected");
   assert.throws(

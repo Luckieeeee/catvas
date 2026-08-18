@@ -32,11 +32,21 @@ const apiRoutes = [
   },
   {
     method: "POST",
-    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/claim$/,
-    handle: async ({ params, readBody, token }) => {
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/claim-requests$/,
+    handle: async ({ params, readBody, signal }) => {
       const { identity } = await readBody();
-      return [200, agentSessions.claim(params.sessionId, token, identity)];
+      return [200, await agentSessions.requestClaim(params.sessionId, identity, { signal })];
     },
+  },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/claim-requests\/approve$/,
+    handle: ({ params, token }) => [200, agentSessions.approveClaim(params.sessionId, token)],
+  },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/claim-requests\/reject$/,
+    handle: ({ params, token }) => [200, agentSessions.rejectClaim(params.sessionId, token)],
   },
   {
     method: "GET",

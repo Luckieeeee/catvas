@@ -3,13 +3,8 @@ export class CanvasApi {
     return requestJson("/api/canvases");
   }
 
-  getCanvas(id, version) {
-    const query = version === undefined ? "" : `?version=${version}`;
-    return requestJson(`/api/canvases/${encodeURIComponent(id)}${query}`);
-  }
-
-  listVersions(id) {
-    return requestJson(`/api/canvases/${encodeURIComponent(id)}/versions`);
+  getCanvas(id) {
+    return requestJson(`/api/canvases/${encodeURIComponent(id)}`);
   }
 
   saveCanvas(canvas) {
@@ -22,6 +17,20 @@ export class CanvasApi {
 
   getAgentSession(sessionId, ownerToken) {
     return requestJson(agentSessionUrl(sessionId), { token: ownerToken });
+  }
+
+  approveAgentClaim(sessionId, ownerToken) {
+    return requestJson(`${agentSessionUrl(sessionId)}/claim-requests/approve`, {
+      method: "POST",
+      token: ownerToken,
+    });
+  }
+
+  rejectAgentClaim(sessionId, ownerToken) {
+    return requestJson(`${agentSessionUrl(sessionId)}/claim-requests/reject`, {
+      method: "POST",
+      token: ownerToken,
+    });
   }
 
   revokeAgentSession(sessionId, ownerToken, { keepalive = false } = {}) {

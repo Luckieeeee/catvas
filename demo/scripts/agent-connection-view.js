@@ -19,6 +19,8 @@ export class AgentConnectionView {
     this.identity = root.querySelector("#agent-identity");
     this.identityName = root.querySelector("#agent-identity-name");
     this.identityId = root.querySelector("#agent-identity-id");
+    this.approveButton = root.querySelector("#approve-agent");
+    this.rejectButton = root.querySelector("#reject-agent");
     this.disconnectButton = root.querySelector("#disconnect-agent");
 
     this.connectionCanvasId = createCanvasConnectionId();
@@ -27,6 +29,7 @@ export class AgentConnectionView {
     this.pollTimer = undefined;
     this.copyFeedbackTimer = undefined;
     this.creating = false;
+    this.reviewing = false;
     this.revocation = Promise.resolve();
     this.events = new AbortController();
 
@@ -35,6 +38,8 @@ export class AgentConnectionView {
     this.toolButton.addEventListener("click", onToolSelected, listenerOptions);
     root.querySelector("#close-agent-sheet").addEventListener("click", () => this.sheet.close(), listenerOptions);
     this.copyPromptButton.addEventListener("click", () => this.copyPrompt(), listenerOptions);
+    this.approveButton.addEventListener("click", () => this.approveClaim(), listenerOptions);
+    this.rejectButton.addEventListener("click", () => this.rejectClaim(), listenerOptions);
     this.disconnectButton.addEventListener("click", () => this.disconnect(), listenerOptions);
     this.render();
   }
@@ -144,6 +149,34 @@ export class AgentConnectionView {
     await this.revoke({ silent: false });
   }
 
+  async approveClaim() {
+    await this.reviewClaim((sessionId, ownerToken) => this.api.approveAgentClaim(sessionId, ownerToken));
+  }
+
+  async rejectClaim() {
+    await this.reviewClaim((sessionId, ownerToken) => this.api.rejectAgentClaim(sessionId, ownerToken));
+  }
+
+  async reviewClaim(action) {
+    const connection = this.connection;
+    if (connection?.session.pendingIdentity === undefined || this.reviewing) return;
+    this.reviewing = true;
+    this.render();
+    try {
+      const { session } = await action(connection.session.id, connection.ownerToken);
+      const current = this.currentConnection(connection.session.id);
+      if (current === undefined) return;
+      current.session = session;
+      this.render();
+      this.schedulePoll(POLL_DELAYS[session.status] ?? POLL_DELAYS.waiting);
+    } catch (error) {
+      if (this.currentConnection(connection.session.id) !== undefined) this.render({ error: error.message });
+    } finally {
+      this.reviewing = false;
+      if (this.currentConnection(connection.session.id) !== undefined) this.render();
+    }
+  }
+
   async revoke({ silent, keepalive = false }) {
     const connection = this.connection;
     this.connection = undefined;
@@ -169,6 +202,7 @@ export class AgentConnectionView {
     const session = this.connection?.session;
     const connected = session?.status === "connected";
     const waiting = session?.status === "waiting";
+    const pendingIdentity = waiting ? session.pendingIdentity : undefined;
 
     let state = "idle";
     let status = "Ready to connect";
@@ -184,14 +218,18 @@ export class AgentConnectionView {
       state = "connected";
       status = "Agent connected";
       detail = "The connection is active and the Agent tool is enabled.";
+    } else if (pendingIdentity !== undefined) {
+      state = "approval";
+      status = "Review connection request";
+      detail = "Approve only if you recognize this agent.";
     } else if (waiting) {
       state = "waiting";
       status = "Waiting for an agent to claim the prompt";
       detail = "Keep this canvas open while your terminal agent connects.";
     }
 
-    const identity = connected ? session.identity : undefined;
-    const prompt = waiting ? this.connection.bootstrapPrompt : "";
+    const identity = connected ? session.identity : pendingIdentity;
+    const prompt = waiting && pendingIdentity === undefined ? this.connection.bootstrapPrompt : "";
     this.toolButton.disabled = !connected;
     this.toolButton.setAttribute("aria-disabled", String(!connected));
     this.toolButton.title = connected
@@ -212,6 +250,10 @@ export class AgentConnectionView {
     this.identity.hidden = identity === undefined;
     this.identityName.textContent = identity?.name ?? "";
     this.identityId.textContent = identity?.id ?? "";
+    this.approveButton.hidden = pendingIdentity === undefined;
+    this.approveButton.disabled = this.reviewing;
+    this.rejectButton.hidden = pendingIdentity === undefined;
+    this.rejectButton.disabled = this.reviewing;
     this.disconnectButton.hidden = !waiting && !connected;
     this.disconnectButton.disabled = false;
   }
