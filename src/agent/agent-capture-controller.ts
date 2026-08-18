@@ -5,7 +5,7 @@ import {
   type CanvasNode,
   type CanvasTextDocument,
 } from "../document/model.js";
-import { AddStrokeCommand, AddTextCommand } from "../editor/commands.js";
+import { AddTextCommand } from "../editor/commands.js";
 import type { TextCanvasEditor } from "../editor/editor-controller.js";
 import { textObject } from "../objects/text/text-object.js";
 import { traceStrokePath } from "../objects/stroke/stroke-object.js";
@@ -57,6 +57,7 @@ const RESPONSE_MAX_WIDTH = 760;
 
 interface ReviewPresentation {
   readonly polygon: readonly Point[];
+  readonly annotations: readonly AgentAnnotationVector[];
   readonly annotationBounds: SelectionBounds;
   readonly responseAnchor: Point;
   previewText: string;
@@ -214,6 +215,12 @@ export class AgentCaptureController {
     }
     const presentation = this.presentation;
     if (presentation !== undefined) {
+      for (const annotation of presentation.annotations) {
+        drawVector(context, annotation.points, viewportScale, {
+          color: AGENT_INK_COLOR,
+          width: 4,
+        });
+      }
       if (presentation.previewNode !== undefined) {
         drawPreview(context, presentation.previewNode, viewportScale);
       }
@@ -281,9 +288,9 @@ export class AgentCaptureController {
       suggestedResponseAnchor: anchor,
       croppedPng,
     };
-    this.promoteAnnotations(annotations);
     this.presentation = {
       polygon: polygon.map((point) => ({ ...point })),
+      annotations,
       annotationBounds: { ...annotationBounds },
       responseAnchor: anchor,
       previewText: "",
@@ -336,26 +343,6 @@ export class AgentCaptureController {
       }
     } catch (error) {
       responder.fail(error instanceof Error ? error.message : undefined);
-    }
-  }
-
-  private promoteAnnotations(annotations: readonly AgentAnnotationVector[]): void {
-    const width = 4 / this.options.getTransform().scale;
-    for (const annotation of annotations) {
-      const bounds = boundsForPoints(annotation.points);
-      if (bounds === undefined) continue;
-      const minimumX = bounds.left;
-      const minimumY = bounds.top;
-      this.options.controller.execute(new AddStrokeCommand({
-        x: minimumX,
-        y: minimumY,
-        points: annotation.points.map((point) => ({
-          x: point.x - minimumX,
-          y: point.y - minimumY,
-        })),
-        width,
-        color: AGENT_INK_COLOR,
-      }));
     }
   }
 

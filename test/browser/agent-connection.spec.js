@@ -205,7 +205,7 @@ test("connected agent receives an authenticated capture and streams an accepted 
   await expect(page.locator("#save-status")).toContainText("Version 1 · Saved");
   await page.getByRole("button", { name: "Back to your canvases" }).click();
   const card = page.getByRole("button", { name: `Open ${title}` });
-  await expect(card).toContainText("4 items");
+  await expect(card).toContainText("2 items");
   await card.click();
   await expect(page.locator("#save-status")).toContainText("Version 1 · Saved");
 });

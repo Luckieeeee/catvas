@@ -83,7 +83,7 @@ test("agent lasso captures full semantics, question ink, and a bounded clean PNG
     recognizedCommand: "question",
     polygonClosed: true,
     pngType: "image/png",
-    persistedNodeIds: ["partial", "outside", "stroke-1", "stroke-2"],
+    persistedNodeIds: ["partial", "outside"],
   });
   expect(Math.max(result.pngWidth, result.pngHeight)).toBeLessThanOrEqual(1600);
 });
@@ -131,6 +131,87 @@ test("Escape cancels draft lasso and annotations before dispatch", async ({ page
     return captureCount;
   });
   expect(captures).toBe(0);
+});
+
+test("discard removes question ink without changing the document", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "500px";
+    canvas.style.height = "500px";
+    document.body.append(canvas);
+    const controller = new EditorController({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [{
+        id: "existing-stroke",
+        type: "stroke",
+        x: 1400,
+        y: 1400,
+        points: [{ x: 0, y: 0 }, { x: 200, y: 200 }],
+        width: 12,
+        color: "#222222",
+      }],
+    });
+    let resolveReview;
+    const review = new Promise((resolve) => { resolveReview = resolve; });
+    const renderer = new CanvasTextRenderer({
+      canvas,
+      controller,
+      initialTool: "agent",
+      agentInactivityMs: 20,
+      onAgentRunStateChange: (state) => {
+        if (state === "review") resolveReview();
+      },
+      onAgentCapture: (_capture, responder) => responder.complete("A response to discard."),
+    });
+    const transform = renderer.getTransform();
+    const rect = canvas.getBoundingClientRect();
+    const dispatch = (type, point, pointerId) => {
+      const screen = worldToScreen(point, transform);
+      canvas.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        pointerId,
+        pointerType: "mouse",
+        button: 0,
+        clientX: rect.left + screen.x,
+        clientY: rect.top + screen.y,
+      }));
+    };
+    const stroke = (points, pointerId) => {
+      dispatch("pointerdown", points[0], pointerId);
+      for (const point of points.slice(1)) dispatch("pointermove", point, pointerId);
+      dispatch("pointerup", points.at(-1), pointerId);
+    };
+    stroke([
+      { x: 1300, y: 1300 }, { x: 1800, y: 1300 },
+      { x: 1800, y: 1800 }, { x: 1300, y: 1800 }, { x: 1300, y: 1300 },
+    ], 61);
+    stroke([
+      { x: 1500, y: 1450 }, { x: 1550, y: 1400 }, { x: 1620, y: 1400 },
+      { x: 1670, y: 1450 }, { x: 1600, y: 1530 }, { x: 1600, y: 1580 },
+    ], 62);
+    stroke([{ x: 1600, y: 1650 }], 63);
+
+    await review;
+    const beforeDiscard = controller.toJSON().nodes.map((node) => node.id);
+    const discarded = renderer.discardAgentResponse();
+    const afterDiscard = controller.toJSON().nodes.map((node) => node.id);
+    const runState = renderer.getAgentRunState();
+    const canUndo = controller.canUndo();
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return { beforeDiscard, discarded, afterDiscard, runState, canUndo };
+  });
+
+  expect(result).toEqual({
+    beforeDiscard: ["existing-stroke"],
+    discarded: true,
+    afterDiscard: ["existing-stroke"],
+    runState: "idle",
+    canUndo: false,
+  });
 });
 
 test("streams an add-only response, accepts it, and undoes only the response", async ({ page }) => {
@@ -222,7 +303,7 @@ test("streams an add-only response, accepts it, and undoes only the response", a
   });
 
   expect(result.states).toEqual(expect.arrayContaining(["capturing", "thinking", "streaming", "review", "idle"]));
-  expect(result.beforeAcceptTypes).toEqual(["text", "stroke", "stroke"]);
+  expect(result.beforeAcceptTypes).toEqual(["text"]);
   expect(result.accepted).toBe(true);
   expect(result.response).toMatchObject({
     type: "text",
@@ -232,6 +313,6 @@ test("streams an add-only response, accepts it, and undoes only the response", a
     maxWidth: 760,
   });
   expect(result.reloaded.nodes.at(-1)).toEqual(result.response);
-  expect(result.undoneTypes).toEqual(["text", "stroke", "stroke"]);
+  expect(result.undoneTypes).toEqual(["text"]);
   expect(result.undoneTexts).toEqual(["What is two plus two?"]);
 });
