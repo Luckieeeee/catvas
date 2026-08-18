@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/demo/");
   await expect(page.getByRole("heading", { name: "Your canvases" })).toBeVisible();
   await page.getByRole("button", { name: "Create canvas" }).click();
-  await expect(page.getByRole("heading", { name: "Text canvas" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Canvas title" })).toHaveValue("Untitled");
 });
 
 async function canvasCenter(page) {
@@ -339,7 +339,7 @@ test("supports blur, keyboard history, clipboard, and IME input", async ({ page,
   await canvas.click({ position });
   const input = page.getByRole("textbox", { name: "New canvas label" });
   await input.fill("Blurred");
-  await page.getByRole("heading", { name: "Text canvas" }).click();
+  await page.getByRole("textbox", { name: "Canvas title" }).click();
   await expect(input).toHaveCount(0);
 
   await canvas.click({ position: { x: position.x, y: position.y + 40 } });

@@ -8,8 +8,3 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 export function formatDate(value) {
   return dateFormatter.format(new Date(value));
 }
-
-export function replaceOptions(select, options, selectedValue = "") {
-  select.replaceChildren(...options.map(({ label, value }) => new Option(label, value)));
-  select.value = selectedValue;
-}

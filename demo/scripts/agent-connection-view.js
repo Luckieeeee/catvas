@@ -4,9 +4,8 @@ const POLL_DELAYS = {
 };
 
 export class AgentConnectionView {
-  constructor({ root, api, onToolSelected }) {
+  constructor({ root, api }) {
     this.api = api;
-    this.onToolSelected = onToolSelected;
     this.toolButton = root.querySelector("#agent-tool");
     this.connectButton = root.querySelector("#connect-agent");
     this.connectLabel = root.querySelector("#connect-agent-label");
@@ -35,7 +34,6 @@ export class AgentConnectionView {
 
     const listenerOptions = { signal: this.events.signal };
     this.connectButton.addEventListener("click", () => this.open(), listenerOptions);
-    this.toolButton.addEventListener("click", onToolSelected, listenerOptions);
     root.querySelector("#close-agent-sheet").addEventListener("click", () => this.sheet.close(), listenerOptions);
     this.copyPromptButton.addEventListener("click", () => this.copyPrompt(), listenerOptions);
     this.approveButton.addEventListener("click", () => this.approveClaim(), listenerOptions);

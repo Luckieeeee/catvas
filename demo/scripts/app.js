@@ -30,10 +30,7 @@ window.addEventListener("pagehide", () => {
   editor.destroy();
 }, { once: true });
 
-const canvases = await library.refresh();
-if (canvases !== undefined) {
-  editor.setCanvasOptions(canvases);
-}
+await library.refresh();
 editor.updateStatus();
 
 function showEditor() {
@@ -51,8 +48,5 @@ async function showLibrary() {
   libraryView.hidden = false;
   document.body.dataset.view = "library";
   library.showLoading();
-  const canvases = await library.refresh();
-  if (canvases !== undefined) {
-    editor.setCanvasOptions(canvases);
-  }
+  await library.refresh();
 }

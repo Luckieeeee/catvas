@@ -41,39 +41,17 @@
       <div class="brand">
         <button id="back-to-library" class="icon-button" type="button" aria-label="Back to your canvases">←</button>
         <span class="brand-mark" aria-hidden="true">T</span>
-        <div>
-          <h1>Text canvas</h1>
-          <p>Select one or many · drag to move · use the handle to scale</p>
-        </div>
-      </div>
-
-      <div class="document-tools">
         <label class="sr-only" for="canvas-title">Canvas title</label>
-        <input id="canvas-title" class="title-input" type="text" value="Untitled canvas" maxlength="120" aria-label="Canvas title" />
-        <div class="saved-picker">
-          <label class="sr-only" for="saved-canvases">Saved canvases</label>
-          <select id="saved-canvases" aria-label="Saved canvases">
-            <option value="">Open saved canvas…</option>
-          </select>
-          <label class="sr-only" for="canvas-versions">Saved version</label>
-          <select id="canvas-versions" aria-label="Saved version" disabled>
-            <option value="">Version</option>
-          </select>
-          <button id="load" type="button" disabled>Load</button>
-        </div>
+        <h1 class="canvas-title"><input id="canvas-title" type="text" value="Untitled" maxlength="120" aria-label="Canvas title" /></h1>
       </div>
 
       <div class="actions" aria-label="Canvas actions">
-        <button id="undo" type="button">Undo</button>
-        <button id="redo" type="button">Redo</button>
-        <button id="new-canvas" type="button">New</button>
         <button id="save" class="primary" type="button">Save</button>
       </div>
     </header>
 
     <main class="workspace">
       <div class="tool-bar" role="toolbar" aria-label="Canvas tools">
-        <span class="tool-bar-label">Tools</span>
         <button id="text-tool" class="tool-button active" type="button" aria-pressed="true">
           <span class="tool-icon text-icon" aria-hidden="true">T</span>
           Text
@@ -97,11 +75,22 @@
           </svg>
           Agent
         </button>
-        <span id="tool-help" class="tool-help">Click the page to add text</span>
-        <button id="connect-agent" class="connect-agent" type="button">
-          <span class="connection-dot" aria-hidden="true"></span>
-          <span id="connect-agent-label">Connect agent</span>
-        </button>
+        <div class="tool-actions">
+          <button id="undo" class="history-button" type="button" aria-label="Undo" title="Undo">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+              <path d="M7.2 5.1 3.5 8.5l3.7 3.4M4 8.5h7.2a5 5 0 0 1 5 5v1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="redo" class="history-button" type="button" aria-label="Redo" title="Redo">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+              <path d="m12.8 5.1 3.7 3.4-3.7 3.4M16 8.5H8.8a5 5 0 0 0-5 5v1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="connect-agent" class="connect-agent" type="button">
+            <span class="connection-dot" aria-hidden="true"></span>
+            <span id="connect-agent-label">Connect agent</span>
+          </button>
+        </div>
       </div>
       <section class="viewport" aria-label="Canvas workspace">
         <canvas id="canvas" data-testid="canvas"></canvas>
@@ -134,7 +123,7 @@
         <label for="agent-bootstrap-prompt">Paste this prompt into your terminal agent</label>
         <textarea id="agent-bootstrap-prompt" readonly spellcheck="false"></textarea>
         <button id="copy-agent-prompt" class="primary copy-prompt" type="button">Copy prompt</button>
-        <p>The claim token works once and expires after 10 minutes.</p>
+        <p>No credentials are included. You will review the agent identity before access is granted.</p>
       </div>
       <div id="agent-identity" class="agent-identity" hidden>
         <span class="agent-avatar" aria-hidden="true">A</span>
@@ -144,6 +133,8 @@
         </div>
       </div>
       <div class="sheet-actions">
+        <button id="reject-agent" class="danger" type="button" hidden>Reject</button>
+        <button id="approve-agent" class="primary" type="button" hidden>Approve</button>
         <button id="disconnect-agent" class="danger" type="button" hidden>Disconnect</button>
       </div>
     </dialog>
