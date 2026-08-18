@@ -43,7 +43,7 @@
         <span class="brand-mark" aria-hidden="true">T</span>
         <div>
           <h1>Text canvas</h1>
-          <p>Select · drag to move · use the handle to scale</p>
+          <p>Select one or many · drag to move · use the handle to scale</p>
         </div>
       </div>
 
@@ -72,8 +72,8 @@
     </header>
 
     <main class="workspace">
-      <div class="tool-bar" role="toolbar" aria-label="Add to canvas">
-        <span class="tool-bar-label">Add</span>
+      <div class="tool-bar" role="toolbar" aria-label="Canvas tools">
+        <span class="tool-bar-label">Tools</span>
         <button id="text-tool" class="tool-button active" type="button" aria-pressed="true">
           <span class="tool-icon text-icon" aria-hidden="true">T</span>
           Text
@@ -84,6 +84,12 @@
           </svg>
           Stroke
         </button>
+        <button id="select-tool" class="tool-button" type="button" aria-pressed="false">
+          <svg class="tool-icon" aria-hidden="true" viewBox="0 0 20 20" fill="none">
+            <path d="M4 2.8l10.7 8.1-5.1 1.1-2.4 4.7L4 2.8z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/>
+          </svg>
+          Select
+        </button>
         <span id="tool-help" class="tool-help">Click the page to add text</span>
       </div>
       <section class="viewport" aria-label="Canvas workspace">
@@ -93,7 +99,7 @@
 
     <footer class="status-bar">
       <p id="save-status" class="save-status" aria-live="polite">Not saved</p>
-      <p class="keyboard-help"><kbd>Enter</kbd> edit selected <span aria-hidden="true">·</span> <kbd>Space</kbd> drag to pan <span aria-hidden="true">·</span> pinch to zoom</p>
+      <p class="keyboard-help"><kbd>Enter</kbd> edit one selected text <span aria-hidden="true">·</span> <kbd>Space</kbd> drag to pan <span aria-hidden="true">·</span> pinch to zoom</p>
       <p id="history-status" class="sr-only" aria-live="polite"></p>
     </footer>
     </section>

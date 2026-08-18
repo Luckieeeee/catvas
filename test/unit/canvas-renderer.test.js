@@ -32,6 +32,7 @@ test("registered tools own cursors and type-safe object activation", () => {
 
   assert.equal(textTool.cursor, "text");
   assert.equal(canvasToolFor("stroke").cursor, "crosshair");
+  assert.equal(canvasToolFor("select").cursor, "default");
   assert.equal(activateObject(
     textTool,
     controller,

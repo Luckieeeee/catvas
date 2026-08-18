@@ -23,5 +23,6 @@ export * from "./objects/stroke/stroke-object.js";
 export * from "./objects/core/canvas-object.js";
 export * from "./objects/core/canvas-tool.js";
 export * from "./objects/core/object-interaction.js";
+export * from "./objects/core/selection-presentation.js";
 export * from "./objects/text/text-input-controller.js";
 export * from "./canvas/canvas-renderer.js";

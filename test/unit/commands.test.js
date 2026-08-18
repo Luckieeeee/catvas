@@ -10,6 +10,7 @@ import {
   MoveObjectCommand,
   ScaleTextCommand,
   ScaleObjectCommand,
+  TransformObjectsCommand,
   RemoveTextCommand,
   createDocument,
   createEditorState,
@@ -63,6 +64,28 @@ test("stroke add, move, and scale share reversible object commands", () => {
   assert.equal(stack.state.document.nodes[0].scale, undefined);
   stack.undo();
   assert.equal(stack.state.document.nodes[0].x, 100);
+});
+
+test("multi-object transforms move and scale a group as one history entry", () => {
+  const initial = stateWith(
+    textNode("a", "Alpha", 100, 200),
+    { id: "line", type: "stroke", x: 300, y: 400, points: [{ x: 0, y: 0 }], width: 18, color: "#111827" },
+  );
+  const stack = new CommandStack(initial);
+  stack.execute(new TransformObjectsCommand([
+    { id: "a", x: 150, y: 250, scale: 1.5 },
+    { id: "line", x: 350, y: 450, scale: 1.5 },
+  ]));
+
+  assert.deepEqual(stack.state.document.nodes.map(({ x, y, scale }) => ({ x, y, scale })), [
+    { x: 150, y: 250, scale: 1.5 },
+    { x: 350, y: 450, scale: 1.5 },
+  ]);
+  assert.deepEqual(stack.undo(), initial);
+  assert.deepEqual(stack.redo().document.nodes.map(({ x, y, scale }) => ({ x, y, scale })), [
+    { x: 150, y: 250, scale: 1.5 },
+    { x: 350, y: 450, scale: 1.5 },
+  ]);
 });
 
 test("edit undo restores exact node data and redo reapplies all changes", () => {

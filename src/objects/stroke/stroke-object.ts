@@ -2,16 +2,13 @@ import type { Point } from "../../canvas/geometry.js";
 import { MoveObjectCommand } from "../../editor/commands/object-commands.js";
 import type { StrokeNode, StrokePoint } from "../../document/model.js";
 import type { CanvasObjectType, ObjectBox } from "../core/canvas-object.js";
-import { strokeTool } from "./stroke-tool.js";
 import {
-  TEXT_BOX_BACKGROUND_COLOR,
-  TEXT_BOX_BORDER_COLOR,
-  TEXT_BOX_BORDER_SCREEN,
-  TEXT_BOX_OUTLINE_COLOR,
-  TEXT_BOX_OUTLINE_SCREEN,
-  TEXT_BOX_PADDING_SCREEN,
-  TEXT_RESIZE_HANDLE_SIZE_SCREEN,
-} from "../text/text-object.js";
+  drawSelectionBox,
+  hitTestSelectionHandle,
+  SELECTION_BORDER_SCREEN,
+  SELECTION_PADDING_SCREEN,
+} from "../core/selection-presentation.js";
+import { strokeTool } from "./stroke-tool.js";
 
 export const STROKE_HIT_TOLERANCE_SCREEN = 8;
 
@@ -25,7 +22,7 @@ export const strokeObject: CanvasObjectType<StrokeNode> = {
 
   measureBox(node, viewportScale) {
     const objectScale = node.scale ?? 1;
-    const padding = (TEXT_BOX_PADDING_SCREEN + TEXT_BOX_BORDER_SCREEN) / viewportScale;
+    const padding = (SELECTION_PADDING_SCREEN + SELECTION_BORDER_SCREEN) / viewportScale;
     let minimumX = 0;
     let minimumY = 0;
     let maximumX = 0;
@@ -45,31 +42,10 @@ export const strokeObject: CanvasObjectType<StrokeNode> = {
   },
 
   drawSelection(context, node, viewportScale) {
-    const bounds = this.measureBox(node, viewportScale);
-    context.save();
-    context.strokeStyle = TEXT_BOX_OUTLINE_COLOR;
-    context.lineWidth = TEXT_BOX_OUTLINE_SCREEN * 2 / viewportScale;
-    context.strokeRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
-    context.strokeStyle = TEXT_BOX_BORDER_COLOR;
-    context.lineWidth = TEXT_BOX_BORDER_SCREEN / viewportScale;
-    context.strokeRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
-    const handleSize = TEXT_RESIZE_HANDLE_SIZE_SCREEN / viewportScale;
-    context.fillStyle = TEXT_BOX_BACKGROUND_COLOR;
-    context.fillRect(bounds.right - handleSize / 2, bounds.bottom - handleSize / 2, handleSize, handleSize);
-    context.strokeStyle = TEXT_BOX_BORDER_COLOR;
-    context.strokeRect(bounds.right - handleSize / 2, bounds.bottom - handleSize / 2, handleSize, handleSize);
-    context.restore();
+    drawSelectionBox(context, this.measureBox(node, viewportScale), viewportScale);
   },
 
-  hitTestNode(node, point, selected, viewportScale) {
-    if (selected) {
-      const bounds = this.measureBox(node, viewportScale);
-      const outline = TEXT_BOX_OUTLINE_SCREEN / viewportScale;
-      if (
-        point.x >= bounds.left - outline && point.x <= bounds.right + outline &&
-        point.y >= bounds.top - outline && point.y <= bounds.bottom + outline
-      ) return true;
-    }
+  hitTestNode(node, point, _selected, viewportScale) {
     const scale = node.scale ?? 1;
     const local = { x: (point.x - node.x) / scale, y: (point.y - node.y) / scale };
     const tolerance = node.width / 2 + STROKE_HIT_TOLERANCE_SCREEN / (viewportScale * scale);
@@ -88,10 +64,11 @@ export const strokeObject: CanvasObjectType<StrokeNode> = {
   },
 
   hitResizeHandle(node, point, viewportScale) {
-    const bounds = this.measureBox(node, viewportScale);
-    const hitSize = Math.max(TEXT_RESIZE_HANDLE_SIZE_SCREEN, 16) / viewportScale;
-    return Math.abs(point.x - bounds.right) <= hitSize / 2 &&
-      Math.abs(point.y - bounds.bottom) <= hitSize / 2;
+    return hitTestSelectionHandle(
+      this.measureBox(node, viewportScale),
+      point,
+      viewportScale,
+    );
   },
 
   createMoveCommand(id, x, y) {

@@ -2,17 +2,19 @@ import type { CanvasTransform, Point } from "../../canvas/geometry.js";
 import type { CanvasNode } from "../../document/model.js";
 import type { TextCanvasEditor } from "../../editor/editor-controller.js";
 
-export type CanvasTool = CanvasNode["type"];
+export type CanvasTool = CanvasNode["type"] | "select";
 
 export interface CanvasDrawSession<TNode extends CanvasNode = CanvasNode> {
   readonly node: Readonly<TNode>;
+  /** Drawing tools can opt out of selecting the new object after commit. */
+  readonly selectOnCommit?: boolean;
   update(point: Point, transform: CanvasTransform): boolean;
   commit(controller: TextCanvasEditor): string | undefined;
 }
 
 /** Pointer and activation behavior associated with a registered canvas object type. */
 export interface CanvasToolType<TNode extends CanvasNode = CanvasNode> {
-  readonly type: TNode["type"];
+  readonly type: CanvasTool;
   readonly cursor: string;
   create?(controller: TextCanvasEditor, point: Point): void;
   edit?(controller: TextCanvasEditor, node: Readonly<TNode>): void;
@@ -30,3 +32,8 @@ export function activateObject(
   tool.edit(controller, node);
   return true;
 }
+
+export const selectionTool: CanvasToolType = {
+  type: "select",
+  cursor: "default",
+};

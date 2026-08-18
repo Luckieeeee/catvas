@@ -2,6 +2,18 @@ import { MoveObjectCommand } from "../../editor/commands/object-commands.js";
 import type { Point } from "../../canvas/geometry.js";
 import type { TextNode } from "../../document/model.js";
 import type { CanvasObjectType, ObjectBox } from "../core/canvas-object.js";
+import {
+  drawSelectionBox,
+  hitTestSelectionHandle,
+  isPointInSelectionBounds,
+  SELECTION_BACKGROUND_COLOR,
+  SELECTION_BORDER_COLOR,
+  SELECTION_BORDER_SCREEN,
+  SELECTION_OUTLINE_COLOR,
+  SELECTION_OUTLINE_SCREEN,
+  SELECTION_PADDING_SCREEN,
+  SELECTION_RESIZE_HANDLE_SIZE_SCREEN,
+} from "../core/selection-presentation.js";
 import { textTool } from "./text-tool.js";
 import {
   hitTestLabels,
@@ -11,15 +23,15 @@ import {
 } from "./text-layout.js";
 
 export const TEXT_BOX_MIN_CONTENT_WIDTH_SCREEN = 16;
-export const TEXT_BOX_PADDING_SCREEN = 4;
-export const TEXT_BOX_BORDER_SCREEN = 1;
-export const TEXT_BOX_OUTLINE_SCREEN = 2;
+export const TEXT_BOX_PADDING_SCREEN = SELECTION_PADDING_SCREEN;
+export const TEXT_BOX_BORDER_SCREEN = SELECTION_BORDER_SCREEN;
+export const TEXT_BOX_OUTLINE_SCREEN = SELECTION_OUTLINE_SCREEN;
 export const TEXT_BOX_RADIUS_SCREEN = 2;
-export const TEXT_BOX_BORDER_COLOR = "#2563eb";
-export const TEXT_BOX_OUTLINE_COLOR = "rgba(37, 99, 235, 0.22)";
-export const TEXT_BOX_BACKGROUND_COLOR = "#ffffff";
+export const TEXT_BOX_BORDER_COLOR = SELECTION_BORDER_COLOR;
+export const TEXT_BOX_OUTLINE_COLOR = SELECTION_OUTLINE_COLOR;
+export const TEXT_BOX_BACKGROUND_COLOR = SELECTION_BACKGROUND_COLOR;
 export const LABEL_TEXT_COLOR = "#111827";
-export const TEXT_RESIZE_HANDLE_SIZE_SCREEN = 10;
+export const TEXT_RESIZE_HANDLE_SIZE_SCREEN = SELECTION_RESIZE_HANDLE_SIZE_SCREEN;
 /** Invisible margin around each text box that makes pointer selection forgiving. */
 export const TEXT_BOX_HIT_SLOP_SCREEN = 12;
 
@@ -85,42 +97,11 @@ export const textObject: TextCanvasObjectType = {
 
   drawSelection(context, node, scale) {
     const bounds = this.measureBox(node, scale);
-    const radius = TEXT_BOX_RADIUS_SCREEN / scale;
-    context.save();
-    context.beginPath();
-    context.roundRect(
-      bounds.left,
-      bounds.top,
-      bounds.right - bounds.left,
-      bounds.bottom - bounds.top,
-      radius,
-    );
-    context.fillStyle = TEXT_BOX_BACKGROUND_COLOR;
-    context.fill();
-    context.strokeStyle = TEXT_BOX_OUTLINE_COLOR;
-    context.lineWidth = TEXT_BOX_OUTLINE_SCREEN * 2 / scale;
-    context.stroke();
-    context.strokeStyle = TEXT_BOX_BORDER_COLOR;
-    context.lineWidth = TEXT_BOX_BORDER_SCREEN / scale;
-    context.stroke();
-    this.draw(context, node);
-    const handleSize = TEXT_RESIZE_HANDLE_SIZE_SCREEN / scale;
-    context.fillStyle = TEXT_BOX_BACKGROUND_COLOR;
-    context.fillRect(
-      bounds.right - handleSize / 2,
-      bounds.bottom - handleSize / 2,
-      handleSize,
-      handleSize,
-    );
-    context.strokeStyle = TEXT_BOX_BORDER_COLOR;
-    context.lineWidth = TEXT_BOX_BORDER_SCREEN / scale;
-    context.strokeRect(
-      bounds.right - handleSize / 2,
-      bounds.bottom - handleSize / 2,
-      handleSize,
-      handleSize,
-    );
-    context.restore();
+    drawSelectionBox(context, bounds, scale, {
+      fill: true,
+      radiusScreen: TEXT_BOX_RADIUS_SCREEN,
+      drawContent: () => this.draw(context, node),
+    });
   },
 
   hitTest(nodes, point, _selectedId, scale) {
@@ -140,12 +121,7 @@ export const textObject: TextCanvasObjectType = {
         continue;
       }
       const bounds = this.measureBox(node, scale);
-      if (
-        point.x >= bounds.left - hitSlop &&
-        point.x <= bounds.right + hitSlop &&
-        point.y >= bounds.top - hitSlop &&
-        point.y <= bounds.bottom + hitSlop
-      ) {
+      if (isPointInSelectionBounds(point, bounds, hitSlop)) {
         return node;
       }
     }
@@ -155,8 +131,7 @@ export const textObject: TextCanvasObjectType = {
   hitTestNode(node, point, _selected, scale) {
     const bounds = this.measureBox(node, scale);
     const hitSlop = TEXT_BOX_HIT_SLOP_SCREEN / scale;
-    return point.x >= bounds.left - hitSlop && point.x <= bounds.right + hitSlop &&
-      point.y >= bounds.top - hitSlop && point.y <= bounds.bottom + hitSlop;
+    return isPointInSelectionBounds(point, bounds, hitSlop);
   },
 
   createMoveCommand(id, x, y) {
@@ -164,10 +139,7 @@ export const textObject: TextCanvasObjectType = {
   },
 
   hitResizeHandle(node, point, scale) {
-    const bounds = this.measureBox(node, scale);
-    const hitSize = Math.max(TEXT_RESIZE_HANDLE_SIZE_SCREEN, 16) / scale;
-    return Math.abs(point.x - bounds.right) <= hitSize / 2 &&
-      Math.abs(point.y - bounds.bottom) <= hitSize / 2;
+    return hitTestSelectionHandle(this.measureBox(node, scale), point, scale);
   },
 };
 

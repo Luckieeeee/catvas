@@ -17,8 +17,11 @@ export class CanvasEditorView {
     this.versionsSelect = root.querySelector("#canvas-versions");
     this.historyStatus = root.querySelector("#history-status");
     this.saveStatus = root.querySelector("#save-status");
-    this.textToolButton = root.querySelector("#text-tool");
-    this.strokeToolButton = root.querySelector("#stroke-tool");
+    this.toolButtons = {
+      text: root.querySelector("#text-tool"),
+      stroke: root.querySelector("#stroke-tool"),
+      select: root.querySelector("#select-tool"),
+    };
     this.toolHelp = root.querySelector("#tool-help");
     this.operationInProgress = false;
 
@@ -38,8 +41,9 @@ export class CanvasEditorView {
     this.saveButton.addEventListener("click", () => this.saveCanvas());
     this.loadButton.addEventListener("click", () => this.loadSelectedCanvas());
     this.newButton.addEventListener("click", () => this.startNew());
-    this.textToolButton.addEventListener("click", () => this.renderer.setTool("text"));
-    this.strokeToolButton.addEventListener("click", () => this.renderer.setTool("stroke"));
+    for (const [tool, button] of Object.entries(this.toolButtons)) {
+      button.addEventListener("click", () => this.renderer.setTool(tool));
+    }
     root.querySelector("#back-to-library").addEventListener("click", onBack);
     this.titleInput.addEventListener("input", () => {
       this.statusError = undefined;
@@ -100,23 +104,21 @@ export class CanvasEditorView {
   }
 
   startNew() {
-    if (this.hasUnsavedChanges() && !window.confirm("Discard your unsaved changes and start a new canvas?")) {
-      return false;
-    }
-    this.reset();
-    this.updateStatus();
-    return true;
+    return this.discardChanges("Discard your unsaved changes and start a new canvas?");
   }
 
   prepareToLeave() {
     if (!this.hasUnsavedChanges()) {
       return true;
     }
-    if (!window.confirm("Leave this canvas and discard your unsaved changes?")) {
+    return this.discardChanges("Leave this canvas and discard your unsaved changes?");
+  }
+
+  discardChanges(message) {
+    if (this.hasUnsavedChanges() && !window.confirm(message)) {
       return false;
     }
     this.reset();
-    this.updateStatus();
     return true;
   }
 
@@ -128,7 +130,8 @@ export class CanvasEditorView {
     this.savedTitle = undefined;
     this.titleInput.value = UNTITLED_CANVAS;
     this.canvasesSelect.value = "";
-    this.resetVersionOptions();
+    this.setVersionOptions();
+    this.updateStatus();
   }
 
   applySavedCanvas({ canvas, savedVersion }) {
@@ -168,28 +171,30 @@ export class CanvasEditorView {
   async refreshVersionOptions(selectedVersion) {
     const id = this.canvasesSelect.value;
     if (id === "") {
-      this.resetVersionOptions();
+      this.setVersionOptions();
       return;
     }
     try {
       const { versions } = await this.api.listVersions(id);
       const requestedVersion = selectedVersion ?? versions[0]?.version;
-      replaceOptions(this.versionsSelect, versions.map((version) => ({
-        label: `v${version.version} · ${formatDate(version.createdAt)}`,
-        value: String(version.version),
-      })), requestedVersion === undefined ? "" : String(requestedVersion));
-      this.versionsSelect.disabled = versions.length === 0;
-      this.loadButton.disabled = versions.length === 0 || this.operationInProgress;
+      this.setVersionOptions(versions, requestedVersion);
     } catch (error) {
-      this.resetVersionOptions();
+      this.setVersionOptions();
       this.showError(error.message);
     }
   }
 
-  resetVersionOptions() {
-    replaceOptions(this.versionsSelect, [{ label: "Version", value: "" }]);
-    this.versionsSelect.disabled = true;
-    this.loadButton.disabled = true;
+  setVersionOptions(versions = [], selectedVersion) {
+    const hasVersions = versions.length > 0;
+    const options = hasVersions
+      ? versions.map((version) => ({
+        label: `v${version.version} · ${formatDate(version.createdAt)}`,
+        value: String(version.version),
+      }))
+      : [{ label: "Version", value: "" }];
+    replaceOptions(this.versionsSelect, options, selectedVersion === undefined ? "" : String(selectedVersion));
+    this.versionsSelect.disabled = !hasVersions;
+    this.loadButton.disabled = !hasVersions || this.operationInProgress;
   }
 
   async runOperation(message, operation) {
@@ -215,24 +220,22 @@ export class CanvasEditorView {
       return;
     }
     if (this.statusError !== undefined) {
-      this.saveStatus.classList.add("error");
-      this.saveStatus.textContent = this.statusError;
+      this.setSaveStatus(this.statusError, true);
       return;
     }
-    this.saveStatus.classList.remove("error");
     if (this.currentCanvas === undefined) {
-      this.saveStatus.textContent = this.hasUnsavedChanges() ? "Unsaved canvas" : "Not saved";
+      this.setSaveStatus(this.hasUnsavedChanges() ? "Unsaved canvas" : "Not saved");
       return;
     }
     if (this.hasUnsavedChanges()) {
-      this.saveStatus.textContent = `Version ${this.currentCanvas.currentVersion} · Unsaved changes`;
+      this.setSaveStatus(`Version ${this.currentCanvas.currentVersion} · Unsaved changes`);
       return;
     }
     if (this.loadedVersion !== this.currentCanvas.currentVersion) {
-      this.saveStatus.textContent = `Viewing version ${this.loadedVersion} of ${this.currentCanvas.currentVersion}`;
+      this.setSaveStatus(`Viewing version ${this.loadedVersion} of ${this.currentCanvas.currentVersion}`);
       return;
     }
-    this.saveStatus.textContent = `Version ${this.currentCanvas.currentVersion} · Saved ${formatDate(this.currentCanvas.updatedAt)}`;
+    this.setSaveStatus(`Version ${this.currentCanvas.currentVersion} · Saved ${formatDate(this.currentCanvas.updatedAt)}`);
   }
 
   hasUnsavedChanges() {
@@ -257,15 +260,18 @@ export class CanvasEditorView {
     this.versionsSelect.disabled = busy || this.versionsSelect.value === "";
     this.loadButton.disabled = busy || this.canvasesSelect.value === "" || this.versionsSelect.value === "";
     if (busy) {
-      this.saveStatus.classList.remove("error");
-      this.saveStatus.textContent = message;
+      this.setSaveStatus(message);
     }
     this.updateStatus();
   }
 
   showError(message) {
     this.statusError = message;
-    this.saveStatus.classList.add("error");
+    this.setSaveStatus(message, true);
+  }
+
+  setSaveStatus(message, error = false) {
+    this.saveStatus.classList.toggle("error", error);
     this.saveStatus.textContent = message;
   }
 
@@ -274,13 +280,15 @@ export class CanvasEditorView {
   }
 
   updateToolState(tool) {
-    const textActive = tool === "text";
-    this.textToolButton.classList.toggle("active", textActive);
-    this.textToolButton.setAttribute("aria-pressed", String(textActive));
-    this.strokeToolButton.classList.toggle("active", !textActive);
-    this.strokeToolButton.setAttribute("aria-pressed", String(!textActive));
-    this.toolHelp.textContent = textActive
+    for (const [name, button] of Object.entries(this.toolButtons)) {
+      const active = tool === name;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    this.toolHelp.textContent = tool === "text"
       ? "Click the page to add text"
-      : "Drag on empty page space to draw";
+      : tool === "stroke"
+        ? "Drag anywhere on the page to draw"
+        : "Click an object or drag around several to select";
   }
 }

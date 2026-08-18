@@ -16,9 +16,12 @@ import {
   type Point,
 } from "./geometry.js";
 import {
+  boundsIntersect,
   canvasToolFor,
   hitTestObjects,
   objectTypeFor,
+  selectionBoundsForNodes,
+  type SelectionBounds,
 } from "../objects/core/canvas-object.js";
 import { ObjectInteractionController } from "../objects/core/object-interaction.js";
 import {
@@ -26,6 +29,12 @@ import {
   type CanvasTool,
   type CanvasToolType,
 } from "../objects/core/canvas-tool.js";
+import {
+  drawSelectionBox,
+  drawSelectionMarquee,
+  hitTestSelectionHandle,
+  isPointInSelectionBounds,
+} from "../objects/core/selection-presentation.js";
 
 export type { CanvasTool } from "../objects/core/canvas-tool.js";
 
@@ -89,7 +98,7 @@ export class CanvasTextRenderer {
   private transform: CanvasTransform;
   private fitScale = 1;
   private hasSized = false;
-  private selectedNodeId: string | undefined;
+  private selectedNodeIds: string[] = [];
   private activeTool: CanvasToolType;
   private cachedSnapshot: Readonly<CanvasTextDocument>;
   private destroyed = false;
@@ -115,7 +124,7 @@ export class CanvasTextRenderer {
     this.canvas.tabIndex = this.canvas.tabIndex < 0 ? 0 : this.canvas.tabIndex;
     this.canvas.setAttribute(
       "aria-label",
-      "Canvas. Add text or brush strokes, drag objects to move them, and drag a selected object's bottom-right handle to resize it. Hold Space and drag to pan; pinch to zoom.",
+      "Canvas. Add text or brush strokes. Use Select to select one object or drag a box around several objects, then move or scale the selection. Hold Space and drag to pan; pinch to zoom.",
     );
     this.canvas.addEventListener("dblclick", this.handleDoubleClick, {
       signal: this.eventController.signal,
@@ -129,10 +138,14 @@ export class CanvasTextRenderer {
       inputParent: this.inputParent,
       getTransform: () => this.transform,
       getActiveTool: () => this.activeTool,
+      getSelection: () => this.getSelectedNodes(),
+      getSelectionBounds: () => this.getSelectionBounds(),
       clientToWorld: (clientX, clientY) => this.clientToWorld(clientX, clientY),
       hitTest: (world) => this.hitTestAtWorldPoint(world),
+      hitTestSelectionBox: (world) => this.hitTestSelectionBoxAtWorldPoint(world),
       hitTestResizeHandle: (world) => this.hitTestResizeHandleAtWorldPoint(world),
-      setSelection: (id) => this.setSelection(id),
+      nodesInBounds: (bounds) => this.nodesInBounds(bounds),
+      setSelection: (ids) => this.setSelection(ids),
       applySelectionCursor: () => this.applySelectionCursor(),
       render: () => this.render(),
     });
@@ -141,7 +154,7 @@ export class CanvasTextRenderer {
       if (event.type === "edit-session-change") {
         if (event.reason === "begin") {
           if (event.session.kind === "edit") {
-            this.selectedNodeId = event.session.id;
+            this.selectedNodeIds = [event.session.id];
           }
           this.interaction.showInput(event.session);
         } else {
@@ -188,7 +201,11 @@ export class CanvasTextRenderer {
   }
 
   getSelectedNodeId(): string | undefined {
-    return this.selectedNodeId;
+    return this.selectedNodeIds.length === 1 ? this.selectedNodeIds[0] : undefined;
+  }
+
+  getSelectedNodeIds(): readonly string[] {
+    return [...this.selectedNodeIds];
   }
 
   getTool(): CanvasTool {
@@ -200,6 +217,12 @@ export class CanvasTextRenderer {
     if (nextTool === this.activeTool) return;
     this.interaction.finishInput("commit");
     this.activeTool = nextTool;
+    if (tool === "stroke" || tool === "text" && (
+      this.selectedNodeIds.length > 1 || this.getSelectedNode()?.type !== "text"
+    )) {
+      this.selectedNodeIds = [];
+      this.render();
+    }
     this.applySelectionCursor();
     this.onToolChange?.(nextTool.type);
   }
@@ -208,7 +231,17 @@ export class CanvasTextRenderer {
     if (id !== undefined && !this.cachedSnapshot.nodes.some((node) => node.id === id)) {
       throw new RangeError(`No canvas node exists with ID ${JSON.stringify(id)}`);
     }
-    this.setSelection(id);
+    this.setSelection(id === undefined ? [] : [id]);
+  }
+
+  selectNodes(ids: readonly string[]): void {
+    const unique = [...new Set(ids)];
+    for (const id of unique) {
+      if (!this.cachedSnapshot.nodes.some((node) => node.id === id)) {
+        throw new RangeError(`No canvas node exists with ID ${JSON.stringify(id)}`);
+      }
+    }
+    this.setSelection(unique);
   }
 
   selectTextNode(id: string | undefined): void {
@@ -320,11 +353,12 @@ export class CanvasTextRenderer {
     }
     const hit = this.hitTestAtWorldPoint(world);
     if (hit === undefined) {
-      this.setSelection(undefined);
+      this.setSelection([]);
       this.activeTool.create?.(this.controller, world);
     } else {
-      if (this.selectedNodeId !== hit.id || !activateObject(this.activeTool, this.controller, hit)) {
-        this.setSelection(hit.id);
+      const onlySelected = this.getSelectedNodeId();
+      if (onlySelected !== hit.id || !activateObject(this.activeTool, this.controller, hit)) {
+        this.setSelection([hit.id]);
       }
     }
   }
@@ -334,15 +368,19 @@ export class CanvasTextRenderer {
       return;
     }
     const world = this.clientToWorld(event.clientX, event.clientY);
-    if (this.hitTestResizeHandleAtWorldPoint(world) !== undefined) {
+    if (this.hitTestResizeHandleAtWorldPoint(world)) {
       event.preventDefault();
       return;
     }
+    if (this.selectedNodeIds.length !== 1) return;
     const hit = this.hitTestAtWorldPoint(world);
-    if (hit === undefined || !activateObject(objectTypeFor(hit).tool, this.controller, hit)) {
+    if (
+      hit === undefined || hit.id !== this.selectedNodeIds[0] ||
+      !activateObject(objectTypeFor(hit).tool, this.controller, hit)
+    ) {
       return;
     }
-    this.setSelection(hit.id);
+    this.setSelection([hit.id]);
     event.preventDefault();
   };
 
@@ -366,14 +404,14 @@ export class CanvasTextRenderer {
     if (isEditableTarget(event.target) || modifier || event.altKey) {
       return;
     }
-    if (event.key === "Enter" && this.selectedNodeId !== undefined) {
+    if (event.key === "Enter" && this.selectedNodeIds.length === 1) {
       const selected = this.getSelectedNode();
       if (selected !== undefined && activateObject(objectTypeFor(selected).tool, this.controller, selected)) {
         event.preventDefault();
       }
-    } else if (event.key === "Escape" && this.selectedNodeId !== undefined) {
+    } else if (event.key === "Escape" && this.selectedNodeIds.length > 0) {
       event.preventDefault();
-      this.setSelection(undefined);
+      this.setSelection([]);
     }
   };
 
@@ -382,9 +420,10 @@ export class CanvasTextRenderer {
       return;
     }
     const world = this.clientToWorld(clientPoint.x, clientPoint.y);
-    this.canvas.style.cursor = this.hitTestResizeHandleAtWorldPoint(world) !== undefined
+    this.canvas.style.cursor = this.hitTestResizeHandleAtWorldPoint(world)
       ? "nwse-resize"
-      : this.hitTestAtWorldPoint(world) === undefined ? this.activeTool.cursor : "move";
+      : this.hitTestAtWorldPoint(world) !== undefined || this.hitTestSelectionBoxAtWorldPoint(world)
+        ? "move" : this.activeTool.type === "select" ? "crosshair" : this.activeTool.cursor;
   }
 
   private resetHoverCursor(): void {
@@ -395,26 +434,33 @@ export class CanvasTextRenderer {
 
   private hitTestAtWorldPoint(point: Point): CanvasNode | undefined {
     const snapshot = this.cachedSnapshot;
+    const selectableNodes = this.activeTool.type === "select"
+      ? snapshot.nodes
+      : this.activeTool.type === "text"
+        ? snapshot.nodes.filter((node) => node.type === "text")
+        : [];
     return hitTestObjects(
-      snapshot.nodes,
+      selectableNodes,
       point,
-      this.selectedNodeId,
+      this.getSelectedNodeId(),
       this.transform.scale,
     );
   }
 
-  private hitTestResizeHandleAtWorldPoint(point: Point): CanvasNode | undefined {
-    if (this.selectedNodeId === undefined) {
-      return undefined;
-    }
+  private hitTestResizeHandleAtWorldPoint(point: Point): boolean {
+    if (this.selectedNodeIds.length === 0) return false;
+    if (this.activeTool.type !== "select" && this.getSelectedNode()?.type !== "text") return false;
     const selected = this.getSelectedNode();
-    return selected !== undefined && objectTypeFor(selected).hitResizeHandle(
-      selected,
-      point,
-      this.transform.scale,
-    )
-      ? selected
-      : undefined;
+    if (selected !== undefined) {
+      return objectTypeFor(selected).hitResizeHandle(selected, point, this.transform.scale);
+    }
+    const bounds = this.getSelectionBounds();
+    return bounds !== undefined && hitTestSelectionHandle(bounds, point, this.transform.scale);
+  }
+
+  private hitTestSelectionBoxAtWorldPoint(point: Point): boolean {
+    const bounds = this.getSelectionBounds();
+    return bounds !== undefined && isPointInSelectionBounds(point, bounds);
   }
 
   private clientToWorld(clientX: number, clientY: number): Point {
@@ -436,21 +482,22 @@ export class CanvasTextRenderer {
     this.interaction.reposition();
   }
 
-  private setSelection(id: string | undefined): void {
-    if (this.selectedNodeId === id) {
-      return;
-    }
-    this.selectedNodeId = id;
+  private setSelection(ids: readonly string[]): void {
+    const unique = [...new Set(ids)];
+    if (
+      unique.length === this.selectedNodeIds.length &&
+      unique.every((id, index) => id === this.selectedNodeIds[index])
+    ) return;
+    this.selectedNodeIds = unique;
     this.applySelectionCursor();
     this.render();
   }
 
   private reconcileSelection(snapshot: Readonly<CanvasTextDocument>): void {
-    if (
-      this.selectedNodeId !== undefined &&
-      !snapshot.nodes.some((node) => node.id === this.selectedNodeId)
-    ) {
-      this.selectedNodeId = undefined;
+    const existing = new Set(snapshot.nodes.map((node) => node.id));
+    const reconciled = this.selectedNodeIds.filter((id) => existing.has(id));
+    if (reconciled.length !== this.selectedNodeIds.length) {
+      this.selectedNodeIds = reconciled;
       this.interaction.clearDrag();
       this.applySelectionCursor();
     }
@@ -461,28 +508,53 @@ export class CanvasTextRenderer {
   }
 
   private defaultCursor(): string {
-    return this.selectedNodeId === undefined ? this.activeTool.cursor : "move";
+    return this.selectedNodeIds.length === 0 ? this.activeTool.cursor : "move";
   }
 
   private getSelectedNode(
     snapshot: Readonly<CanvasTextDocument> = this.cachedSnapshot,
   ): CanvasNode | undefined {
-    return snapshot.nodes.find((node) => node.id === this.selectedNodeId);
+    const id = this.getSelectedNodeId();
+    return id === undefined ? undefined : snapshot.nodes.find((node) => node.id === id);
+  }
+
+  private getSelectedNodes(
+    snapshot: Readonly<CanvasTextDocument> = this.cachedSnapshot,
+  ): CanvasNode[] {
+    const ids = new Set(this.selectedNodeIds);
+    return snapshot.nodes.filter((node) => ids.has(node.id));
+  }
+
+  private getSelectionBounds(): SelectionBounds | undefined {
+    return selectionBoundsForNodes(
+      this.getSelectedNodes().map((node) => this.interaction.presentNode(node)),
+      this.transform.scale,
+    );
+  }
+
+  private nodesInBounds(bounds: SelectionBounds): CanvasNode[] {
+    return this.cachedSnapshot.nodes.filter((node) => {
+      const nodeBounds = selectionBoundsForNodes([node], this.transform.scale);
+      return nodeBounds !== undefined && boundsIntersect(bounds, nodeBounds);
+    });
   }
 
   private drawSelection(snapshot: Readonly<CanvasTextDocument>): void {
-    if (this.selectedNodeId === undefined) {
-      return;
+    const selected = this.getSelectedNodes(snapshot)
+      .map((node) => this.interaction.presentNode(node));
+    if (selected.length > 0 && this.interaction.getEditingNodeId() !== selected[0]?.id) {
+      const only = selected.length === 1 ? selected[0] : undefined;
+      if (only !== undefined) {
+        objectTypeFor(only).drawSelection(this.context, only, this.transform.scale);
+      } else {
+        const bounds = selectionBoundsForNodes(selected, this.transform.scale);
+        if (bounds !== undefined) drawSelectionBox(this.context, bounds, this.transform.scale);
+      }
     }
-    if (this.interaction.getEditingNodeId() === this.selectedNodeId) {
-      return;
+    const marquee = this.interaction.getMarqueeBounds();
+    if (marquee !== undefined) {
+      drawSelectionMarquee(this.context, marquee, this.transform.scale);
     }
-    const selected = this.getSelectedNode(snapshot);
-    if (selected === undefined) {
-      return;
-    }
-    const presented = this.interaction.presentNode(selected);
-    objectTypeFor(presented).drawSelection(this.context, presented, this.transform.scale);
   }
 }
 

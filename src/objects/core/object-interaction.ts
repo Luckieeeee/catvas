@@ -1,64 +1,70 @@
 import type { EditSession, TextCanvasEditor } from "../../editor/editor-controller.js";
 import type { CanvasNode } from "../../document/model.js";
-import {
-  MAX_OBJECT_SCALE,
-  MIN_OBJECT_SCALE,
-} from "../../document/model.js";
-import { ScaleObjectCommand } from "../../editor/commands/object-commands.js";
-import {
-  isPointOnPage,
-  type CanvasTransform,
-  type Point,
-} from "../../canvas/geometry.js";
-import { objectTypeFor } from "./canvas-object.js";
+import { MAX_OBJECT_SCALE, MIN_OBJECT_SCALE } from "../../document/model.js";
+import { TransformObjectsCommand } from "../../editor/commands/object-commands.js";
+import { isPointOnPage, type CanvasTransform, type Point } from "../../canvas/geometry.js";
+import type { SelectionBounds } from "./canvas-object.js";
 import type { CanvasDrawSession, CanvasToolType } from "./canvas-tool.js";
-import {
-  TextInputController,
-  type FinishInputAction,
-} from "../text/text-input-controller.js";
+import { TextInputController, type FinishInputAction } from "../text/text-input-controller.js";
 
 export type { FinishInputAction } from "../text/text-input-controller.js";
 
-/** Presentation and input services the interaction controller borrows from the renderer. */
 export interface ObjectInteractionHost {
   readonly canvas: HTMLCanvasElement;
   readonly controller: TextCanvasEditor;
   readonly inputParent: HTMLElement;
   getTransform(): CanvasTransform;
   getActiveTool(): CanvasToolType;
+  getSelection(): readonly CanvasNode[];
+  getSelectionBounds(): SelectionBounds | undefined;
   clientToWorld(clientX: number, clientY: number): Point;
   hitTest(world: Point): CanvasNode | undefined;
-  hitTestResizeHandle(world: Point): CanvasNode | undefined;
-  setSelection(id: string | undefined): void;
+  hitTestSelectionBox(world: Point): boolean;
+  hitTestResizeHandle(world: Point): boolean;
+  nodesInBounds(bounds: SelectionBounds): readonly CanvasNode[];
+  setSelection(ids: readonly string[]): void;
   applySelectionCursor(): void;
   render(): void;
 }
 
-interface ActiveDrag {
-  readonly id: string;
+interface ActivePointer {
   readonly pointerId: number;
   readonly startClient: Point;
   moved: boolean;
 }
 
-/** An object being dragged across the page, tracked in world coordinates. */
-interface ObjectDrag extends ActiveDrag {
-  readonly kind: "move";
-  readonly startWorld: Point;
-  readonly startNode: Point;
-  currentNode: Point;
+interface PresentedTransform {
+  readonly id: string;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startScale: number;
+  x: number;
+  y: number;
+  scale: number;
 }
 
-/** A selected text object being uniformly resized from its bottom-right handle. */
-interface ObjectResize extends ActiveDrag {
+interface ObjectMove extends ActivePointer {
+  readonly kind: "move";
+  readonly startWorld: Point;
+  readonly items: PresentedTransform[];
+}
+
+interface ObjectResize extends ActivePointer {
   readonly kind: "resize";
   readonly anchor: Point;
   readonly startDistance: number;
-  readonly startScale: number;
-  currentScale: number;
+  readonly items: PresentedTransform[];
+  readonly group: boolean;
 }
 
-type Drag = ObjectDrag | ObjectResize;
+interface MarqueeSelection extends ActivePointer {
+  readonly kind: "marquee";
+  readonly startWorld: Point;
+  readonly previousIds: readonly string[];
+  currentWorld: Point;
+}
+
+type Drag = ObjectMove | ObjectResize | MarqueeSelection;
 
 interface ToolDraw {
   readonly pointerId: number;
@@ -67,15 +73,7 @@ interface ToolDraw {
 
 const DRAG_THRESHOLD = 3;
 
-/**
- * Owns object movement and inline editing on behalf of the renderer.
- *
- * Movement is object-agnostic: a drag hit-tests through the host and commits the
- * moved object's own move command, so text is simply one movable object among
- * others. Inline editing drives the controller's edit session for the object
- * under the pointer. Keeping this plumbing here leaves the renderer focused on
- * the viewport, drawing, and history.
- */
+/** Owns object drawing, selection transforms, and inline text editing. */
 export class ObjectInteractionController {
   private readonly host: ObjectInteractionHost;
   private readonly canvas: HTMLCanvasElement;
@@ -91,7 +89,6 @@ export class ObjectInteractionController {
     this.textInput = new TextInputController(host, host.controller);
   }
 
-  /** True while a drag or inline edit is in progress. */
   isBusy(): boolean {
     return this.drag !== undefined || this.toolDraw !== undefined || this.textInput.isActive();
   }
@@ -100,24 +97,31 @@ export class ObjectInteractionController {
     return this.drag !== undefined || this.toolDraw !== undefined;
   }
 
-  /** The id of the object being inline-edited, if any. */
   getEditingNodeId(): string | undefined {
     return this.textInput.getEditingNodeId();
   }
 
-  /** Applies any in-progress drag offset to a node so it renders under the pointer. */
   presentNode(node: Readonly<CanvasNode>): Readonly<CanvasNode> {
     const drag = this.drag;
-    if (drag?.id !== node.id) {
-      return node;
-    }
-    return (drag.kind === "move"
-      ? { ...node, x: drag.currentNode.x, y: drag.currentNode.y }
-      : { ...node, scale: drag.currentScale }) as CanvasNode;
+    if (drag === undefined || drag.kind === "marquee") return node;
+    const item = drag.items.find((candidate) => candidate.id === node.id);
+    return item === undefined ? node : {
+      ...node,
+      x: item.x,
+      y: item.y,
+      scale: item.scale,
+    } as CanvasNode;
   }
 
   getDraftNode(): Readonly<CanvasNode> | undefined {
     return this.toolDraw?.session.node;
+  }
+
+  getMarqueeBounds(): SelectionBounds | undefined {
+    const drag = this.drag;
+    return drag?.kind === "marquee" && drag.moved
+      ? boundsBetween(drag.startWorld, drag.currentWorld)
+      : undefined;
   }
 
   destroy(): void {
@@ -126,54 +130,57 @@ export class ObjectInteractionController {
     this.finishInput("remove");
   }
 
-  // --- movement ---
-
   beginDrag(clientPoint: Point, pointerId: number): boolean {
     this.finishInput("commit");
     const world = this.host.clientToWorld(clientPoint.x, clientPoint.y);
-    if (!isPointOnPage(world, this.host.getTransform())) {
-      return false;
-    }
-    const resizeHit = this.host.hitTestResizeHandle(world);
-    if (resizeHit !== undefined) {
-      const anchor = { x: resizeHit.x, y: resizeHit.y };
-      const startScale = objectScale(resizeHit);
-      this.drag = {
-        kind: "resize",
-        id: resizeHit.id,
-        pointerId,
-        startClient: clientPoint,
-        anchor,
-        startDistance: Math.max(1, Math.hypot(world.x - anchor.x, world.y - anchor.y)),
-        startScale,
-        currentScale: startScale,
-        moved: false,
-      };
+    if (!isPointOnPage(world, this.host.getTransform())) return false;
+
+    const selected = this.host.getSelection();
+    if (selected.length > 0 && this.host.hitTestResizeHandle(world)) {
+      this.drag = this.createResize(clientPoint, pointerId, world, selected);
       this.canvas.style.cursor = "nwse-resize";
       return true;
     }
+
+    const tool = this.host.getActiveTool();
     const hit = this.host.hitTest(world);
-    if (hit === undefined) {
-      const tool = this.host.getActiveTool();
-      const session = tool.beginDraw?.(world);
-      if (session === undefined) return false;
-      this.host.setSelection(undefined);
-      this.toolDraw = { pointerId, session };
-      this.canvas.style.cursor = tool.cursor;
-      this.host.render();
+    if (tool.type === "select") {
+      if (hit !== undefined) {
+        const moving = selected.some((node) => node.id === hit.id) ? selected : [hit];
+        this.host.setSelection(moving.map((node) => node.id));
+        this.drag = this.createMove(clientPoint, pointerId, world, moving);
+        return true;
+      }
+      if (selected.length > 0 && this.host.hitTestSelectionBox(world)) {
+        this.drag = this.createMove(clientPoint, pointerId, world, selected);
+        return true;
+      }
+      this.drag = {
+        kind: "marquee",
+        pointerId,
+        startClient: clientPoint,
+        startWorld: world,
+        currentWorld: world,
+        previousIds: selected.map((node) => node.id),
+        moved: false,
+      };
+      this.host.setSelection([]);
+      this.canvas.style.cursor = "crosshair";
       return true;
     }
-    this.host.setSelection(hit.id);
-    this.drag = {
-      kind: "move",
-      id: hit.id,
-      pointerId,
-      startClient: clientPoint,
-      startWorld: world,
-      startNode: { x: hit.x, y: hit.y },
-      currentNode: { x: hit.x, y: hit.y },
-      moved: false,
-    };
+
+    if (hit !== undefined) {
+      this.host.setSelection([hit.id]);
+      this.drag = this.createMove(clientPoint, pointerId, world, [hit]);
+      return true;
+    }
+
+    const session = tool.beginDraw?.(world);
+    if (session === undefined) return false;
+    this.host.setSelection([]);
+    this.toolDraw = { pointerId, session };
+    this.canvas.style.cursor = tool.cursor;
+    this.host.render();
     return true;
   }
 
@@ -182,37 +189,69 @@ export class ObjectInteractionController {
     if (toolDraw?.pointerId === pointerId) {
       const transform = this.host.getTransform();
       const world = this.host.clientToWorld(clientPoint.x, clientPoint.y);
-      if (toolDraw.session.update(world, transform)) {
-        this.host.render();
-      }
+      if (toolDraw.session.update(world, transform)) this.host.render();
       return;
     }
+
     const drag = this.drag;
-    if (drag === undefined || drag.pointerId !== pointerId) {
-      return;
-    }
+    if (drag === undefined || drag.pointerId !== pointerId) return;
     if (!drag.moved && Math.hypot(
       clientPoint.x - drag.startClient.x,
       clientPoint.y - drag.startClient.y,
-    ) < DRAG_THRESHOLD) {
-      return;
-    }
+    ) < DRAG_THRESHOLD) return;
+
     drag.moved = true;
     const world = this.host.clientToWorld(clientPoint.x, clientPoint.y);
+    if (drag.kind === "marquee") {
+      const transform = this.host.getTransform();
+      drag.currentWorld = {
+        x: clamp(world.x, 0, transform.pageWidth),
+        y: clamp(world.y, 0, transform.pageHeight),
+      };
+      this.host.setSelection(
+        this.host.nodesInBounds(boundsBetween(drag.startWorld, drag.currentWorld))
+          .map((node) => node.id),
+      );
+      this.canvas.style.cursor = "crosshair";
+      this.host.render();
+      return;
+    }
+
     if (drag.kind === "resize") {
       const distance = Math.hypot(world.x - drag.anchor.x, world.y - drag.anchor.y);
-      drag.currentScale = clamp(
-        drag.startScale * distance / drag.startDistance,
-        MIN_OBJECT_SCALE,
-        MAX_OBJECT_SCALE,
-      );
+      let factor = distance / drag.startDistance;
+      for (const item of drag.items) {
+        factor = clamp(factor, MIN_OBJECT_SCALE / item.startScale, MAX_OBJECT_SCALE / item.startScale);
+      }
+      if (drag.group) {
+        const transform = this.host.getTransform();
+        for (const item of drag.items) {
+          const offsetX = item.startX - drag.anchor.x;
+          const offsetY = item.startY - drag.anchor.y;
+          if (offsetX > 0) factor = Math.min(factor, (transform.pageWidth - drag.anchor.x) / offsetX);
+          if (offsetY > 0) factor = Math.min(factor, (transform.pageHeight - drag.anchor.y) / offsetY);
+        }
+      }
+      for (const item of drag.items) {
+        item.scale = item.startScale * factor;
+        if (drag.group) {
+          item.x = drag.anchor.x + (item.startX - drag.anchor.x) * factor;
+          item.y = drag.anchor.y + (item.startY - drag.anchor.y) * factor;
+        }
+      }
       this.canvas.style.cursor = "nwse-resize";
     } else {
       const transform = this.host.getTransform();
-      drag.currentNode = {
-        x: clamp(drag.startNode.x + world.x - drag.startWorld.x, 0, transform.pageWidth),
-        y: clamp(drag.startNode.y + world.y - drag.startWorld.y, 0, transform.pageHeight),
-      };
+      const minimumX = Math.min(...drag.items.map((item) => item.startX));
+      const maximumX = Math.max(...drag.items.map((item) => item.startX));
+      const minimumY = Math.min(...drag.items.map((item) => item.startY));
+      const maximumY = Math.max(...drag.items.map((item) => item.startY));
+      const deltaX = clamp(world.x - drag.startWorld.x, -minimumX, transform.pageWidth - maximumX);
+      const deltaY = clamp(world.y - drag.startWorld.y, -minimumY, transform.pageHeight - maximumY);
+      for (const item of drag.items) {
+        item.x = item.startX + deltaX;
+        item.y = item.startY + deltaY;
+      }
       this.canvas.style.cursor = "grabbing";
     }
     this.host.render();
@@ -223,29 +262,23 @@ export class ObjectInteractionController {
     const toolDraw = this.toolDraw;
     if (toolDraw?.pointerId === pointerId) {
       this.toolDraw = undefined;
-      this.host.setSelection(toolDraw.session.commit(this.controller));
+      const id = toolDraw.session.commit(this.controller);
+      this.host.setSelection(toolDraw.session.selectOnCommit === false || id === undefined ? [] : [id]);
       this.host.applySelectionCursor();
       return;
     }
+
     const drag = this.releaseDrag(pointerId);
-    if (drag === undefined) {
+    if (drag === undefined) return;
+    if (!drag.moved || drag.kind === "marquee") {
+      this.host.render();
       return;
     }
-    if (drag.moved) {
-      const node = this.controller.getSnapshot().nodes.find((candidate) => candidate.id === drag.id);
-      if (node !== undefined) {
-        const command = drag.kind === "resize"
-          ? new ScaleObjectCommand(drag.id, drag.currentScale)
-          : objectTypeFor(node).createMoveCommand(
-            drag.id,
-            drag.currentNode.x,
-            drag.currentNode.y,
-          );
-        this.controller.execute(command);
-      }
-    } else {
-      this.host.render();
-    }
+    this.controller.execute(new TransformObjectsCommand(drag.items.map((item) => drag.kind === "move"
+      ? { id: item.id, x: item.x, y: item.y }
+      : drag.group
+        ? { id: item.id, x: item.x, y: item.y, scale: item.scale }
+        : { id: item.id, scale: item.scale })));
   }
 
   cancelDrag(pointerId: number): void {
@@ -255,35 +288,58 @@ export class ObjectInteractionController {
       this.host.render();
       return;
     }
-    if (this.releaseDrag(pointerId) === undefined) {
-      return;
-    }
+    const drag = this.releaseDrag(pointerId);
+    if (drag === undefined) return;
+    if (drag.kind === "marquee") this.host.setSelection(drag.previousIds);
     this.host.render();
+  }
+
+  private createMove(clientPoint: Point, pointerId: number, world: Point, nodes: readonly CanvasNode[]): ObjectMove {
+    return {
+      kind: "move",
+      pointerId,
+      startClient: clientPoint,
+      startWorld: world,
+      items: transformsFor(nodes),
+      moved: false,
+    };
+  }
+
+  private createResize(clientPoint: Point, pointerId: number, world: Point, nodes: readonly CanvasNode[]): ObjectResize {
+    const group = nodes.length > 1;
+    const bounds = this.host.getSelectionBounds();
+    const only = nodes[0];
+    if (bounds === undefined || only === undefined) throw new Error("Resize requires a selection");
+    const anchor = group ? { x: bounds.left, y: bounds.top } : { x: only.x, y: only.y };
+    return {
+      kind: "resize",
+      pointerId,
+      startClient: clientPoint,
+      anchor,
+      startDistance: Math.max(1, Math.hypot(world.x - anchor.x, world.y - anchor.y)),
+      items: transformsFor(nodes),
+      group,
+      moved: false,
+    };
   }
 
   private releaseDrag(pointerId: number): Drag | undefined {
     const drag = this.drag;
-    if (drag === undefined || drag.pointerId !== pointerId) {
-      return undefined;
-    }
+    if (drag === undefined || drag.pointerId !== pointerId) return undefined;
     this.clearDrag();
     this.host.applySelectionCursor();
     return drag;
   }
 
-  /** Silently discards drag state, e.g. when the dragged object is removed. */
   clearDrag(): void {
     this.drag = undefined;
     this.toolDraw = undefined;
   }
 
-  // --- inline editing ---
-
   showInput(session: Readonly<EditSession>): void {
     this.textInput.show(session);
   }
 
-  /** Repositions the inline editor after the viewport or page scroll changes. */
   reposition(): void {
     this.textInput.reposition();
   }
@@ -293,8 +349,25 @@ export class ObjectInteractionController {
   }
 }
 
-function objectScale(node: Readonly<CanvasNode>): number {
-  return node.scale ?? 1;
+function transformsFor(nodes: readonly CanvasNode[]): PresentedTransform[] {
+  return nodes.map((node) => ({
+    id: node.id,
+    startX: node.x,
+    startY: node.y,
+    startScale: node.scale ?? 1,
+    x: node.x,
+    y: node.y,
+    scale: node.scale ?? 1,
+  }));
+}
+
+function boundsBetween(start: Point, end: Point): SelectionBounds {
+  return {
+    left: Math.min(start.x, end.x),
+    top: Math.min(start.y, end.y),
+    right: Math.max(start.x, end.x),
+    bottom: Math.max(start.y, end.y),
+  };
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

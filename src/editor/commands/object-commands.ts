@@ -75,6 +75,60 @@ export class ScaleObjectCommand extends UpdateObjectCommand {
   }
 }
 
+export interface ObjectTransform {
+  readonly id: string;
+  readonly x?: number;
+  readonly y?: number;
+  readonly scale?: number;
+}
+
+/** Moves and/or scales several objects as one reversible history entry. */
+export class TransformObjectsCommand implements Command {
+  private previous: ObjectTransform[] | undefined;
+  private readonly transforms: readonly ObjectTransform[];
+
+  constructor(transforms: readonly ObjectTransform[]) {
+    this.transforms = transforms.map((transform) => ({ ...transform }));
+  }
+
+  do(state: EditorState): EditorState {
+    let next = state;
+    const previous: ObjectTransform[] = [];
+    for (const transform of this.transforms) {
+      const current = findNode(next, transform.id);
+      if (current === undefined) continue;
+      const changes: ObjectNodeChanges = {
+        ...(transform.x === undefined ? {} : { x: transform.x }),
+        ...(transform.y === undefined ? {} : { y: transform.y }),
+        ...(transform.scale === undefined ? {} : { scale: transform.scale }),
+      };
+      const updated = editNode(next, transform.id, changes);
+      if (updated === next) continue;
+      previous.push({
+        id: transform.id,
+        ...(transform.x === undefined ? {} : { x: current.x }),
+        ...(transform.y === undefined ? {} : { y: current.y }),
+        ...(transform.scale === undefined ? {} : { scale: current.scale }),
+      });
+      next = updated;
+    }
+    this.previous ??= previous;
+    return next;
+  }
+
+  undo(state: EditorState): EditorState {
+    let previousState = state;
+    for (const transform of this.previous ?? []) {
+      previousState = editNode(previousState, transform.id, {
+        ...(transform.x === undefined ? {} : { x: transform.x }),
+        ...(transform.y === undefined ? {} : { y: transform.y }),
+        ...("scale" in transform ? { scale: transform.scale } : {}),
+      });
+    }
+    return previousState;
+  }
+}
+
 export class RemoveObjectCommand implements Command {
   private removed: CanvasNode | undefined;
   private removedIndex: number | undefined;

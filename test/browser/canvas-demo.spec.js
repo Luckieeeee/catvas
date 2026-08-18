@@ -38,7 +38,7 @@ test("converts an on-paper click into a committed text item", async ({ page }) =
   await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
 });
 
-test("switches to the stroke tool and draws one undoable movable object", async ({ page }) => {
+test("draws an undoable stroke without selecting it", async ({ page }) => {
   const { canvas, box, position } = await canvasCenter(page);
   const strokeTool = page.getByRole("button", { name: "Stroke" });
   await strokeTool.click();
@@ -55,10 +55,128 @@ test("switches to the stroke tool and draws one undoable movable object", async 
     // The demo owns the controller; saving state is reflected by Undo becoming enabled.
     return document.querySelector("#canvas").style.cursor;
   });
-  expect(snapshot).toBe("move");
+  expect(snapshot).toBe("crosshair");
   await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Redo" }).click();
+});
+
+test("the Select tool marquee moves and scales groups but only edits one text", async ({ page }) => {
+  const selectTool = page.getByRole("button", { name: "Select" });
+  await selectTool.click();
+  await expect(selectTool).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("canvas")).toHaveCSS("cursor", "default");
+
+  const result = await page.evaluate(async () => {
+    const {
+      CanvasTextRenderer,
+      EditorController,
+      selectionBoundsForNodes,
+      worldToScreen,
+    } = await import("/dist/src/index.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "600px";
+    canvas.style.height = "500px";
+    document.body.append(canvas);
+    const original = [
+      { id: "label", type: "text", x: 1200, y: 1400, text: "Grouped" },
+      {
+        id: "line",
+        type: "stroke",
+        x: 1800,
+        y: 1700,
+        points: [{ x: 0, y: 0 }, { x: 200, y: 100 }],
+        width: 18,
+        color: "#111827",
+      },
+      { id: "outside", type: "text", x: 3000, y: 3000, text: "Outside" },
+    ];
+    const controller = new EditorController({
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: original,
+    });
+    const renderer = new CanvasTextRenderer({ canvas, controller });
+    renderer.setTool("select");
+    const transform = renderer.getTransform();
+    const rect = canvas.getBoundingClientRect();
+    const dispatch = (type, point, pointerId = 71) => {
+      const screen = worldToScreen(point, transform);
+      canvas.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId,
+        pointerType: "mouse",
+        button: 0,
+        clientX: rect.left + screen.x,
+        clientY: rect.top + screen.y,
+      }));
+    };
+
+    dispatch("pointerdown", { x: 800, y: 1100 });
+    dispatch("pointermove", { x: 2200, y: 2000 });
+    dispatch("pointerup", { x: 2200, y: 2000 });
+    const marqueeIds = renderer.getSelectedNodeIds();
+
+    const labelPoint = { x: 1210, y: 1410 };
+    const labelScreen = worldToScreen(labelPoint, transform);
+    canvas.dispatchEvent(new MouseEvent("dblclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: rect.left + labelScreen.x,
+      clientY: rect.top + labelScreen.y,
+    }));
+    const groupEditBlocked = document.querySelector('[aria-label="Edit canvas label"]') === null;
+
+    dispatch("pointerdown", labelPoint, 72);
+    dispatch("pointermove", { x: 1410, y: 1510 }, 72);
+    dispatch("pointerup", { x: 1410, y: 1510 }, 72);
+    const moved = controller.toJSON().nodes.slice(0, 2).map(({ x, y }) => ({ x, y }));
+    renderer.undo();
+    const moveUndone = controller.toJSON().nodes.slice(0, 2).map(({ x, y }) => ({ x, y }));
+
+    const selected = controller.getSnapshot().nodes.slice(0, 2);
+    const bounds = selectionBoundsForNodes(selected, transform.scale);
+    const anchor = { x: bounds.left, y: bounds.top };
+    const handle = { x: bounds.right, y: bounds.bottom };
+    const scaledHandle = {
+      x: anchor.x + (handle.x - anchor.x) * 1.5,
+      y: anchor.y + (handle.y - anchor.y) * 1.5,
+    };
+    dispatch("pointerdown", handle, 73);
+    dispatch("pointermove", scaledHandle, 73);
+    dispatch("pointerup", scaledHandle, 73);
+    const scaled = controller.toJSON().nodes.slice(0, 2).map(({ x, y, scale }) => ({ x, y, scale }));
+    renderer.undo();
+    const scaleUndone = controller.toJSON().nodes.slice(0, 2).map(({ x, y, scale }) => ({ x, y, scale: scale ?? 1 }));
+
+    renderer.selectNodes(["label"]);
+    canvas.dispatchEvent(new MouseEvent("dblclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: rect.left + labelScreen.x,
+      clientY: rect.top + labelScreen.y,
+    }));
+    const singleTextEdits = document.querySelector('[aria-label="Edit canvas label"]') !== null;
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return { marqueeIds, groupEditBlocked, moved, moveUndone, scaled, scaleUndone, singleTextEdits };
+  });
+
+  expect(result.marqueeIds).toEqual(["label", "line"]);
+  expect(result.groupEditBlocked).toBe(true);
+  expect(result.moved).toEqual([{ x: 1400, y: 1500 }, { x: 2000, y: 1800 }]);
+  expect(result.moveUndone).toEqual([{ x: 1200, y: 1400 }, { x: 1800, y: 1700 }]);
+  expect(result.scaled[0].scale).toBeCloseTo(1.5, 5);
+  expect(result.scaled[1].scale).toBeCloseTo(1.5, 5);
+  expect(result.scaleUndone).toEqual([
+    { x: 1200, y: 1400, scale: 1 },
+    { x: 1800, y: 1700, scale: 1 },
+  ]);
+  expect(result.singleTextEdits).toBe(true);
 });
 
 test("reuses emitted snapshots across renderer hot paths", async ({ page }) => {

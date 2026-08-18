@@ -75,13 +75,13 @@ double-click it (or press Enter while selected) to edit it. A selected label als
 a bottom-right resize handle; drag it to scale the label uniformly from its top-left
 anchor.
 Vector brush strokes are stored as points relative to an x/y anchor, with a width and color.
-They use the same selection, move, uniform-scale, undo/redo, serialization, and render-order
-paths as text objects. In the demo, choose Text or Stroke from the toolbar above the canvas;
-drag on empty page space with Stroke active to draw a mark.
-Create, selection, and edit states share the same textbox geometry and visual treatment.
-Selection is renderer-only state and is not serialized. A drag is previewed live and
-committed as one `MoveTextCommand` on pointer-up, so the entire move is one undo/redo step.
-Resize previews are likewise committed as one `ScaleTextCommand` on pointer-up.
+Drawing a stroke leaves it unselected so successive marks can be made without selection boxes.
+Choose Select to click any object or drag a marquee around several objects; the resulting group
+can be moved or uniformly scaled as one undoable operation. A single selected text object keeps
+its original selection box and can still be edited with Enter or a double-click.
+Single-text create, selection, and edit states share the same textbox geometry and visual
+treatment. Selection is renderer-only state and is not serialized. Moves and resize previews
+are committed with `TransformObjectsCommand`, so a whole group transform is one undo/redo step.
 
 `CanvasNavigationController` owns the DOM gesture lifecycle and reports viewport changes
 back to `CanvasTextRenderer`, keeping pointer movement separate from drawing and text input.
@@ -206,7 +206,8 @@ belongs to `CommandStack` and is never part of a serialized document.
 
 `AddStrokeCommand` creates vector stroke data. `MoveObjectCommand` and `ScaleObjectCommand`
 are the shared transform commands used by both object types; the original text command names
-remain as backward-compatible subclasses.
+remain as backward-compatible subclasses. `TransformObjectsCommand` atomically applies a
+move and/or scale to any number of mixed objects.
 
 ## Development
 

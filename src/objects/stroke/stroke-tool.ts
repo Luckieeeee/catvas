@@ -11,6 +11,7 @@ import type { CanvasDrawSession, CanvasToolType } from "../core/canvas-tool.js";
 
 class StrokeDrawSession implements CanvasDrawSession<StrokeNode> {
   readonly node: StrokeNode;
+  readonly selectOnCommit = false;
 
   constructor(point: Point) {
     this.node = {
