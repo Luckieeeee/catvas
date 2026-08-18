@@ -23,22 +23,16 @@ export const TEXT_RESIZE_HANDLE_SIZE_SCREEN = 10;
 /** Invisible margin around each text box that makes pointer selection forgiving. */
 export const TEXT_BOX_HIT_SLOP_SCREEN = 12;
 
-export interface ObjectBox {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly contentWidth: number;
+interface TextObjectBox extends ObjectBox {
   readonly contentHeight: number;
 }
 
 export interface TextCanvasObjectType extends CanvasObjectType<TextNode> {
-  readonly type: TextNode["type"];
   applyStyle(context: CanvasRenderingContext2D): void;
   measureBox(
     node: Pick<TextNode, "x" | "y" | "text" | "scale">,
     scale: number,
-  ): ObjectBox;
+  ): TextObjectBox;
   /** Backward-compatible text-list hit test. */
   hitTest(
     nodes: readonly TextNode[],
@@ -158,13 +152,11 @@ export const textObject: TextCanvasObjectType = {
     return undefined;
   },
 
-  hitTestNode(node, point, selected, scale) {
-    const bounds = selected
-      ? this.measureBox(node, scale)
-      : measureTextBounds(getMeasurementContext(), node);
-    const outline = selected ? TEXT_BOX_OUTLINE_SCREEN / scale : 0;
-    return point.x >= bounds.left - outline && point.x <= bounds.right + outline &&
-      point.y >= bounds.top - outline && point.y <= bounds.bottom + outline;
+  hitTestNode(node, point, _selected, scale) {
+    const bounds = this.measureBox(node, scale);
+    const hitSlop = TEXT_BOX_HIT_SLOP_SCREEN / scale;
+    return point.x >= bounds.left - hitSlop && point.x <= bounds.right + hitSlop &&
+      point.y >= bounds.top - hitSlop && point.y <= bounds.bottom + hitSlop;
   },
 
   createMoveCommand(id, x, y) {
