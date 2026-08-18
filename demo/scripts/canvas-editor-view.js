@@ -1,4 +1,9 @@
-import { CanvasTextRenderer, TextCanvasEditor, createDocument } from "../../dist/src/index.js";
+import {
+  AddTextCommand,
+  CanvasTextRenderer,
+  TextCanvasEditor,
+  createDocument,
+} from "../../dist/src/index.js";
 import { AgentConnectionView } from "./agent-connection-view.js";
 import { formatDate } from "./ui-utils.js";
 import { canvasTheme } from "./theme.js";
@@ -19,6 +24,7 @@ export class CanvasEditorView {
       text: root.querySelector("#text-tool"),
       stroke: root.querySelector("#stroke-tool"),
       select: root.querySelector("#select-tool"),
+      agent: root.querySelector("#agent-tool"),
     };
     this.operationInProgress = false;
 
@@ -29,10 +35,14 @@ export class CanvasEditorView {
       onChange: () => this.updateStatus(),
       ...canvasTheme(),
       onToolChange: (tool) => this.updateToolState(tool),
+      onAgentCapture: (capture) => this.respondToAgentCapture(capture),
     });
     this.agentConnectionView = new AgentConnectionView({
       root: document,
       api,
+      onConnectionChange: (connected) => {
+        if (!connected && this.renderer.getTool() === "agent") this.renderer.setTool("select");
+      },
     });
 
     this.undoButton.addEventListener("click", () => this.renderer.undo());
@@ -199,6 +209,26 @@ export class CanvasEditorView {
     this.titleInput.select();
   }
 
+  async respondToAgentCapture(capture) {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const subject = capture.plainText.trim();
+    const response = capture.recognizedCommand === "question"
+      ? subject === ""
+        ? "Fake agent: What would you like to know about this area?"
+        : `Fake agent: “${truncate(subject, 90)}” is a thoughtful question to explore.`
+      : subject === ""
+        ? "Fake agent: I captured this area and its annotation."
+        : `Fake agent: I captured “${truncate(subject, 90)}”.`;
+    this.editor.execute(new AddTextCommand({
+      x: capture.suggestedResponseAnchor.x,
+      y: capture.suggestedResponseAnchor.y,
+      text: response,
+      fontFamily: "handwritten",
+      fontSize: 48,
+      maxWidth: 760,
+    }));
+  }
+
   updateToolState(tool) {
     for (const [name, button] of Object.entries(this.toolButtons)) {
       const active = tool === name;
@@ -206,4 +236,8 @@ export class CanvasEditorView {
       button.setAttribute("aria-pressed", String(active));
     }
   }
+}
+
+function truncate(value, length) {
+  return value.length <= length ? value : `${value.slice(0, length - 1)}…`;
 }

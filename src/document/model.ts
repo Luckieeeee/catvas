@@ -48,7 +48,7 @@ export function createDocument(nodes: readonly CanvasNode[] = []): CanvasTextDoc
   const document: CanvasTextDocument = {
     version: CANVAS_TEXT_DOCUMENT_VERSION,
     page: { width: PAGE_WIDTH, height: PAGE_HEIGHT },
-    nodes: nodes.map(copyNode),
+    nodes: nodes.map(copyCanvasNode),
   };
   validateDocument(document);
   return document;
@@ -141,7 +141,7 @@ export function addNode(state: EditorState, node: CanvasNode): EditorState {
     throw new DocumentValidationError("node.id", `duplicate ID ${JSON.stringify(node.id)}`);
   }
   validateNode(node);
-  return mutateNodes(state, (nodes) => nodes.push(copyNode(node)));
+  return mutateNodes(state, (nodes) => nodes.push(copyCanvasNode(node)));
 }
 
 export function insertNode(state: EditorState, node: CanvasNode, index: number): EditorState {
@@ -155,7 +155,7 @@ export function insertNode(state: EditorState, node: CanvasNode, index: number):
     throw new DocumentValidationError("node.id", `duplicate ID ${JSON.stringify(node.id)}`);
   }
   validateNode(node);
-  return mutateNodes(state, (nodes) => nodes.splice(index, 0, copyNode(node)));
+  return mutateNodes(state, (nodes) => nodes.splice(index, 0, copyCanvasNode(node)));
 }
 
 export function editNode(
@@ -186,7 +186,7 @@ export function editNode(
     return state;
   }
   return mutateNodes(state, (nodes) => {
-    nodes[index] = copyNode(updated);
+    nodes[index] = copyCanvasNode(updated);
   });
 }
 
@@ -253,7 +253,7 @@ function createNodeOperations<TNode extends CanvasNode>(type: TNode["type"]) {
 }
 
 function mutateNodes(state: EditorState, mutate: (nodes: CanvasNode[]) => void): EditorState {
-  const nodes = state.document.nodes.map(copyNode);
+  const nodes = state.document.nodes.map(copyCanvasNode);
   mutate(nodes);
   const document: CanvasTextDocument = { ...state.document, nodes };
   validateDocument(document);
@@ -268,8 +268,10 @@ function validateNode(node: CanvasNode): void {
   });
 }
 
-function copyNode<T extends CanvasNode>(node: T): T {
-  return nodeDefinitionFor(node).copy(node);
+export function copyCanvasNode(node: CanvasNode): CanvasNode {
+  return node.type === "text"
+    ? textNodeDefinition.copy(node)
+    : strokeNodeDefinition.copy(node);
 }
 
 function nodesEqual(a: CanvasNode, b: CanvasNode): boolean {

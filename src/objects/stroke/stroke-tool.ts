@@ -1,4 +1,4 @@
-import type { CanvasTransform, Point } from "../../canvas/geometry.js";
+import { clamp, type CanvasTransform, type Point } from "../../canvas/geometry.js";
 import {
   DEFAULT_STROKE_COLOR,
   DEFAULT_STROKE_WIDTH,
@@ -65,7 +65,3 @@ export const strokeTool: CanvasToolType<StrokeNode> = {
   cursor: "crosshair",
   beginDraw: (point) => new StrokeDrawSession(point),
 };
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(maximum, Math.max(minimum, value));
-}

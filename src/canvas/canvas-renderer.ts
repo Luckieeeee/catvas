@@ -7,6 +7,7 @@ import type {
   TextCanvasEditor,
 } from "../editor/editor-controller.js";
 import { CanvasNavigationController } from "./canvas-navigation.js";
+import { clientToLocal, isEditableTarget } from "./dom.js";
 import {
   computeFitTransform,
   isPointOnPage,
@@ -37,6 +38,8 @@ import {
   isPointInSelectionBounds,
 } from "../objects/core/selection-presentation.js";
 import { loadHandwrittenFont } from "../objects/text/text-layout.js";
+import { AgentCaptureController } from "../agent/agent-capture-controller.js";
+import type { AgentCapture } from "../agent/agent-capture.js";
 
 export type { CanvasTool } from "../objects/core/canvas-tool.js";
 
@@ -58,6 +61,17 @@ export interface CanvasTextRendererOptions {
   readonly newTextStyle?: TextNodeStyle;
   readonly onToolChange?: (tool: CanvasTool) => void;
   readonly onChange?: (document: Readonly<CanvasTextDocument>) => void;
+  /** Called after two seconds without additional agent annotation ink. */
+  readonly onAgentCapture?: (capture: AgentCapture) => void | Promise<void>;
+  /** Primarily useful for deterministic integration tests. Defaults to 2000 ms. */
+  readonly agentInactivityMs?: number;
+}
+
+interface PointerInteractionController {
+  beginDrag(clientPoint: Point, pointerId: number): boolean;
+  updateDrag(clientPoint: Point, pointerId: number): void;
+  endDrag(clientPoint: Point, pointerId: number): void;
+  cancelDrag(pointerId: number): void;
 }
 
 export function computeBackingStoreSize(
@@ -100,6 +114,8 @@ export class CanvasTextRenderer {
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
   private readonly interaction: ObjectInteractionController;
+  private readonly agentCapture: AgentCaptureController;
+  private readonly agentInteraction: PointerInteractionController;
   private transform: CanvasTransform;
   private fitScale = 1;
   private hasSized = false;
@@ -155,6 +171,30 @@ export class CanvasTextRenderer {
       applySelectionCursor: () => this.applySelectionCursor(),
       render: () => this.render(),
     });
+    this.agentCapture = new AgentCaptureController({
+      getTransform: () => this.transform,
+      getSnapshot: () => this.cachedSnapshot,
+      setSelection: (ids) => this.setSelection(ids),
+      render: () => this.render(),
+      pageColor: this.pageColor,
+      inactivityMs: options.agentInactivityMs ?? 2_000,
+      ...(options.onAgentCapture === undefined ? {} : { onCapture: options.onAgentCapture }),
+    });
+    this.agentInteraction = {
+      beginDrag: (point, pointerId) => this.agentCapture.begin(
+        this.clientPointToWorld(point),
+        pointerId,
+      ),
+      updateDrag: (point, pointerId) => this.agentCapture.update(
+        this.clientPointToWorld(point),
+        pointerId,
+      ),
+      endDrag: (point, pointerId) => this.agentCapture.end(
+        this.clientPointToWorld(point),
+        pointerId,
+      ),
+      cancelDrag: (pointerId) => this.agentCapture.cancelPointer(pointerId),
+    };
     this.unsubscribe = this.controller.subscribe((event) => {
       this.cachedSnapshot = event.snapshot;
       if (event.type === "edit-session-change") {
@@ -180,10 +220,10 @@ export class CanvasTextRenderer {
       setTransform: (transform) => this.setViewportTransform(transform),
       onActivate: ({ x, y }) => this.activateAtClientPoint(x, y),
       onGestureStart: () => this.interaction.finishInput("commit"),
-      onInteractionStart: (point, pointerId) => this.interaction.beginDrag(point, pointerId),
-      onInteractionMove: (point, pointerId) => this.interaction.updateDrag(point, pointerId),
-      onInteractionEnd: (point, pointerId) => this.interaction.endDrag(point, pointerId),
-      onInteractionCancel: (pointerId) => this.interaction.cancelDrag(pointerId),
+      onInteractionStart: (point, pointerId) => this.pointerInteraction().beginDrag(point, pointerId),
+      onInteractionMove: (point, pointerId) => this.pointerInteraction().updateDrag(point, pointerId),
+      onInteractionEnd: (point, pointerId) => this.pointerInteraction().endDrag(point, pointerId),
+      onInteractionCancel: (pointerId) => this.pointerInteraction().cancelDrag(pointerId),
       onHover: (point) => this.updateHoverCursor(point),
       onHoverEnd: () => this.resetHoverCursor(),
     });
@@ -225,8 +265,9 @@ export class CanvasTextRenderer {
     const nextTool = canvasToolFor(tool);
     if (nextTool === this.activeTool) return;
     this.interaction.finishInput("commit");
+    this.agentCapture.cancel();
     this.activeTool = nextTool;
-    if (tool === "stroke" || tool === "text" && (
+    if (tool === "agent" || tool === "stroke" || tool === "text" && (
       this.selectedNodeIds.length > 1 || this.getSelectedNode()?.type !== "text"
     )) {
       this.selectedNodeIds = [];
@@ -237,20 +278,16 @@ export class CanvasTextRenderer {
   }
 
   selectNode(id: string | undefined): void {
-    if (id !== undefined && !this.cachedSnapshot.nodes.some((node) => node.id === id)) {
-      throw new RangeError(`No canvas node exists with ID ${JSON.stringify(id)}`);
-    }
-    this.setSelection(id === undefined ? [] : [id]);
+    this.selectNodes(id === undefined ? [] : [id]);
   }
 
   selectNodes(ids: readonly string[]): void {
-    const unique = [...new Set(ids)];
-    for (const id of unique) {
+    for (const id of ids) {
       if (!this.cachedSnapshot.nodes.some((node) => node.id === id)) {
         throw new RangeError(`No canvas node exists with ID ${JSON.stringify(id)}`);
       }
     }
-    this.setSelection(unique);
+    this.setSelection(ids);
   }
 
   selectTextNode(id: string | undefined): void {
@@ -293,6 +330,7 @@ export class CanvasTextRenderer {
     const draftNode = this.interaction.getDraftNode();
     if (draftNode !== undefined) objectTypeFor(draftNode).draw(this.context, draftNode);
     this.drawSelection(documentSnapshot);
+    this.agentCapture.draw(this.context, this.transform.scale);
   }
 
   undo(): void {
@@ -310,6 +348,7 @@ export class CanvasTextRenderer {
       return;
     }
     this.destroyed = true;
+    this.agentCapture.destroy();
     this.interaction.destroy();
     this.resizeObserver.disconnect();
     this.unsubscribe();
@@ -385,10 +424,11 @@ export class CanvasTextRenderer {
       event.preventDefault();
       return;
     }
-    if (this.selectedNodeIds.length !== 1) return;
+    const selectedId = this.getSelectedNodeId();
+    if (selectedId === undefined) return;
     const hit = this.hitTestAtWorldPoint(world);
     if (
-      hit === undefined || hit.id !== this.selectedNodeIds[0] ||
+      hit === undefined || hit.id !== selectedId ||
       !activateObject(objectTypeFor(hit).tool, this.controller, hit)
     ) {
       return;
@@ -417,11 +457,13 @@ export class CanvasTextRenderer {
     if (isEditableTarget(event.target) || modifier || event.altKey) {
       return;
     }
-    if (event.key === "Enter" && this.selectedNodeIds.length === 1) {
+    if (event.key === "Enter") {
       const selected = this.getSelectedNode();
       if (selected !== undefined && activateObject(objectTypeFor(selected).tool, this.controller, selected)) {
         event.preventDefault();
       }
+    } else if (event.key === "Escape" && this.activeTool.type === "agent" && this.agentCapture.cancel()) {
+      event.preventDefault();
     } else if (event.key === "Escape" && this.selectedNodeIds.length > 0) {
       event.preventDefault();
       this.setSelection([]);
@@ -477,12 +519,15 @@ export class CanvasTextRenderer {
   }
 
   private clientToWorld(clientX: number, clientY: number): Point {
-    return screenToWorld(this.clientToLocal(clientX, clientY), this.transform);
+    return screenToWorld(clientToLocal(this.canvas, clientX, clientY), this.transform);
   }
 
-  private clientToLocal(clientX: number, clientY: number): Point {
-    const rect = this.canvas.getBoundingClientRect();
-    return { x: clientX - rect.left, y: clientY - rect.top };
+  private clientPointToWorld(point: Point): Point {
+    return this.clientToWorld(point.x, point.y);
+  }
+
+  private pointerInteraction(): PointerInteractionController {
+    return this.activeTool.type === "agent" ? this.agentInteraction : this.interaction;
   }
 
   private setViewportTransform(transform: CanvasTransform): void {
@@ -521,7 +566,9 @@ export class CanvasTextRenderer {
   }
 
   private defaultCursor(): string {
-    return this.selectedNodeIds.length === 0 ? this.activeTool.cursor : "move";
+    return this.activeTool.type === "agent" || this.selectedNodeIds.length === 0
+      ? this.activeTool.cursor
+      : "move";
   }
 
   private getSelectedNode(
@@ -553,6 +600,7 @@ export class CanvasTextRenderer {
   }
 
   private drawSelection(snapshot: Readonly<CanvasTextDocument>): void {
+    if (this.activeTool.type === "agent") return;
     const selected = this.getSelectedNodes(snapshot)
       .map((node) => this.interaction.presentNode(node));
     if (selected.length > 0 && this.interaction.getEditingNodeId() !== selected[0]?.id) {
@@ -573,10 +621,4 @@ export class CanvasTextRenderer {
 
 function getDevicePixelRatio(): number {
   return Math.max(1, Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1);
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLElement && target.isContentEditable;
 }

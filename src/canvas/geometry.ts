@@ -103,6 +103,10 @@ export function isPointOnPage(point: Point, transform: CanvasTransform): boolean
   );
 }
 
+export function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
 /** Returns the viewport rectangle in world coordinates. */
 export function getVisibleWorldBounds(transform: CanvasTransform): WorldBounds {
   validate(transform, "transform", TRANSFORM_RULES, false);
