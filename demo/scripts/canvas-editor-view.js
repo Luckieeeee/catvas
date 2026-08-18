@@ -1,4 +1,5 @@
 import { CanvasTextRenderer, TextCanvasEditor, createDocument } from "../../dist/src/index.js";
+import { AgentConnectionView } from "./agent-connection-view.js";
 import { formatDate, replaceOptions } from "./ui-utils.js";
 
 const UNTITLED_CANVAS = "Untitled canvas";
@@ -35,6 +36,13 @@ export class CanvasEditorView {
       boundaryColor: "#cbc8be",
       onToolChange: (tool) => this.updateToolState(tool),
     });
+    this.agentConnectionView = new AgentConnectionView({
+      root: document,
+      api,
+      onToolSelected: () => {
+        this.toolHelp.textContent = "Agent connected · canvas actions are not available yet";
+      },
+    });
 
     this.undoButton.addEventListener("click", () => this.renderer.undo());
     this.redoButton.addEventListener("click", () => this.renderer.redo());
@@ -54,6 +62,7 @@ export class CanvasEditorView {
   }
 
   destroy() {
+    this.agentConnectionView.destroy();
     this.renderer.destroy();
     this.editor.destroy();
   }
@@ -92,11 +101,16 @@ export class CanvasEditorView {
     }
 
     await this.runOperation("Loading…", async () => {
-      this.applySavedCanvas(await this.api.getCanvas(id, version));
+      const result = await this.api.getCanvas(id, version);
+      if (id !== this.currentCanvas?.id) {
+        this.agentConnectionView.beginCanvasContext(id);
+      }
+      this.applySavedCanvas(result);
     });
   }
 
   async openCanvas(result) {
+    this.agentConnectionView.beginCanvasContext(result.canvas.id);
     this.applySavedCanvas(result);
     this.canvasesSelect.value = result.canvas.id;
     await this.refreshVersionOptions(result.canvas.currentVersion);
@@ -107,11 +121,14 @@ export class CanvasEditorView {
     return this.discardChanges("Discard your unsaved changes and start a new canvas?");
   }
 
-  prepareToLeave() {
+  async prepareToLeave() {
     if (!this.hasUnsavedChanges()) {
-      return true;
+      this.reset();
+    } else if (!this.discardChanges("Leave this canvas and discard your unsaved changes?")) {
+      return false;
     }
-    return this.discardChanges("Leave this canvas and discard your unsaved changes?");
+    await this.agentConnectionView.whenIdle();
+    return true;
   }
 
   discardChanges(message) {
@@ -123,6 +140,7 @@ export class CanvasEditorView {
   }
 
   reset() {
+    this.agentConnectionView.beginCanvasContext();
     this.editor.loadJSON(createDocument());
     this.currentCanvas = undefined;
     this.loadedVersion = undefined;

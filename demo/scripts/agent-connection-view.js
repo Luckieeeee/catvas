@@ -1,0 +1,239 @@
+const POLL_DELAYS = {
+  connected: 2_000,
+  waiting: 750,
+};
+
+export class AgentConnectionView {
+  constructor({ root, api, onToolSelected }) {
+    this.api = api;
+    this.onToolSelected = onToolSelected;
+    this.toolButton = root.querySelector("#agent-tool");
+    this.connectButton = root.querySelector("#connect-agent");
+    this.connectLabel = root.querySelector("#connect-agent-label");
+    this.sheet = root.querySelector("#agent-connection-sheet");
+    this.status = root.querySelector("#agent-connection-status");
+    this.detail = root.querySelector("#agent-connection-detail");
+    this.promptPanel = root.querySelector("#agent-prompt-panel");
+    this.prompt = root.querySelector("#agent-bootstrap-prompt");
+    this.copyPromptButton = root.querySelector("#copy-agent-prompt");
+    this.identity = root.querySelector("#agent-identity");
+    this.identityName = root.querySelector("#agent-identity-name");
+    this.identityId = root.querySelector("#agent-identity-id");
+    this.disconnectButton = root.querySelector("#disconnect-agent");
+
+    this.connectionCanvasId = createCanvasConnectionId();
+    this.contextVersion = 0;
+    this.connection = undefined;
+    this.pollTimer = undefined;
+    this.copyFeedbackTimer = undefined;
+    this.creating = false;
+    this.revocation = Promise.resolve();
+    this.events = new AbortController();
+
+    const listenerOptions = { signal: this.events.signal };
+    this.connectButton.addEventListener("click", () => this.open(), listenerOptions);
+    this.toolButton.addEventListener("click", onToolSelected, listenerOptions);
+    root.querySelector("#close-agent-sheet").addEventListener("click", () => this.sheet.close(), listenerOptions);
+    this.copyPromptButton.addEventListener("click", () => this.copyPrompt(), listenerOptions);
+    this.disconnectButton.addEventListener("click", () => this.disconnect(), listenerOptions);
+    this.render();
+  }
+
+  beginCanvasContext(canvasId = createCanvasConnectionId()) {
+    this.contextVersion += 1;
+    this.connectionCanvasId = canvasId;
+    this.trackRevocation(this.revoke({ silent: true }));
+  }
+
+  whenIdle() {
+    return this.revocation;
+  }
+
+  destroy() {
+    this.contextVersion += 1;
+    this.events.abort();
+    clearTimeout(this.copyFeedbackTimer);
+    this.trackRevocation(this.revoke({ silent: true, keepalive: true }));
+  }
+
+  async open() {
+    if (!this.sheet.open) this.sheet.showModal();
+    if (this.connection !== undefined || this.creating) {
+      this.render();
+      return;
+    }
+
+    const contextVersion = this.contextVersion;
+    const canvasId = this.connectionCanvasId;
+    this.creating = true;
+    this.render();
+    try {
+      await this.revocation;
+      if (!this.isCurrentContext(contextVersion)) return;
+      const result = await this.api.createAgentSession(canvasId);
+      if (!this.isCurrentContext(contextVersion)) {
+        await this.api.revokeAgentSession(result.session.id, result.ownerToken).catch(() => {});
+        return;
+      }
+      this.connection = result;
+      this.schedulePoll(POLL_DELAYS.waiting);
+    } catch (error) {
+      if (this.isCurrentContext(contextVersion)) this.render({ error: error.message });
+    } finally {
+      if (this.isCurrentContext(contextVersion)) {
+        this.creating = false;
+        if (this.connection !== undefined) this.render();
+      }
+    }
+  }
+
+  schedulePoll(delay) {
+    this.stopPolling();
+    const sessionId = this.connection?.session.id;
+    if (sessionId === undefined) return;
+    this.pollTimer = setTimeout(() => this.pollStatus(sessionId), delay);
+  }
+
+  async pollStatus(sessionId) {
+    const connection = this.currentConnection(sessionId);
+    if (connection === undefined) return;
+    try {
+      const { session } = await this.api.getAgentSession(sessionId, connection.ownerToken);
+      const current = this.currentConnection(sessionId);
+      if (current === undefined) return;
+      current.session = session;
+      this.render();
+      this.schedulePoll(POLL_DELAYS[session.status] ?? POLL_DELAYS.waiting);
+    } catch (error) {
+      if (this.currentConnection(sessionId) === undefined) return;
+      this.connection = undefined;
+      this.stopPolling();
+      const detail = error.code === "session_expired"
+        ? "The connection expired. Create a new prompt to try again."
+        : error.code === "session_disconnected"
+          ? "The agent ended the connection."
+          : "The connection ended. Create a new prompt to reconnect.";
+      this.render({ error: detail });
+    }
+  }
+
+  async copyPrompt() {
+    const prompt = this.connection?.bootstrapPrompt;
+    if (prompt === undefined) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      copied = true;
+    } catch {
+      try {
+        this.prompt.select();
+        copied = document.execCommand("copy");
+      } catch {
+        // Clipboard access can be denied by the browser or document policy.
+      }
+    }
+    clearTimeout(this.copyFeedbackTimer);
+    this.copyPromptButton.textContent = copied ? "Copied" : "Copy failed";
+    this.copyFeedbackTimer = setTimeout(() => {
+      this.copyPromptButton.textContent = "Copy prompt";
+    }, 1_500);
+  }
+
+  async disconnect() {
+    this.disconnectButton.disabled = true;
+    await this.revoke({ silent: false });
+  }
+
+  async revoke({ silent, keepalive = false }) {
+    const connection = this.connection;
+    this.connection = undefined;
+    this.creating = false;
+    this.stopPolling();
+    this.render();
+    if (silent && this.sheet.open) this.sheet.close();
+    if (connection === undefined) return;
+    try {
+      await this.api.revokeAgentSession(connection.session.id, connection.ownerToken, { keepalive });
+    } catch {
+      // The server may already have ended the in-memory session.
+    }
+    if (!silent) {
+      this.render({
+        error: "The agent was disconnected from this canvas.",
+        errorStatus: "Disconnected",
+      });
+    }
+  }
+
+  render({ error, errorStatus = "Connection ended" } = {}) {
+    const session = this.connection?.session;
+    const connected = session?.status === "connected";
+    const waiting = session?.status === "waiting";
+
+    let state = "idle";
+    let status = "Ready to connect";
+    let detail = "Only one agent can connect to this open canvas.";
+    if (error !== undefined) {
+      state = "error";
+      status = errorStatus;
+      detail = error;
+    } else if (this.creating) {
+      status = "Preparing a secure prompt…";
+      detail = "Creating a one-time connection for this canvas.";
+    } else if (connected) {
+      state = "connected";
+      status = "Agent connected";
+      detail = "The connection is active and the Agent tool is enabled.";
+    } else if (waiting) {
+      state = "waiting";
+      status = "Waiting for an agent to claim the prompt";
+      detail = "Keep this canvas open while your terminal agent connects.";
+    }
+
+    const identity = connected ? session.identity : undefined;
+    const prompt = waiting ? this.connection.bootstrapPrompt : "";
+    this.toolButton.disabled = !connected;
+    this.toolButton.setAttribute("aria-disabled", String(!connected));
+    this.toolButton.title = connected
+      ? `Connected to ${identity.name}`
+      : "Connect an agent to enable this tool";
+    this.connectButton.disabled = this.creating;
+    this.connectButton.classList.toggle("connected", connected);
+    this.connectButton.classList.toggle("waiting", waiting);
+    this.connectLabel.textContent = connected
+      ? "Agent connected"
+      : waiting ? "Waiting for agent" : "Connect agent";
+
+    this.sheet.dataset.state = state;
+    this.status.textContent = status;
+    this.detail.textContent = detail;
+    this.promptPanel.hidden = prompt === "";
+    this.prompt.value = prompt;
+    this.identity.hidden = identity === undefined;
+    this.identityName.textContent = identity?.name ?? "";
+    this.identityId.textContent = identity?.id ?? "";
+    this.disconnectButton.hidden = !waiting && !connected;
+    this.disconnectButton.disabled = false;
+  }
+
+  currentConnection(sessionId) {
+    return this.connection?.session.id === sessionId ? this.connection : undefined;
+  }
+
+  isCurrentContext(contextVersion) {
+    return this.contextVersion === contextVersion;
+  }
+
+  stopPolling() {
+    clearTimeout(this.pollTimer);
+    this.pollTimer = undefined;
+  }
+
+  trackRevocation(revocation) {
+    this.revocation = Promise.all([this.revocation, revocation]).then(() => undefined);
+  }
+}
+
+function createCanvasConnectionId() {
+  return `open-${crypto.randomUUID()}`;
+}

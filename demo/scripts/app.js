@@ -44,7 +44,7 @@ function showEditor() {
 }
 
 async function showLibrary() {
-  if (!editor.prepareToLeave()) {
+  if (!await editor.prepareToLeave()) {
     return;
   }
   editorView.hidden = true;

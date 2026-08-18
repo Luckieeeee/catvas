@@ -13,21 +13,48 @@ export class CanvasApi {
   }
 
   saveCanvas(canvas) {
-    return requestJson("/api/canvases/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(canvas),
+    return requestJson("/api/canvases/save", { method: "POST", json: canvas });
+  }
+
+  createAgentSession(canvasId) {
+    return requestJson("/api/v1/agent-sessions", { method: "POST", json: { canvasId } });
+  }
+
+  getAgentSession(sessionId, ownerToken) {
+    return requestJson(agentSessionUrl(sessionId), { token: ownerToken });
+  }
+
+  revokeAgentSession(sessionId, ownerToken, { keepalive = false } = {}) {
+    return requestJson(agentSessionUrl(sessionId), {
+      method: "DELETE",
+      token: ownerToken,
+      keepalive,
     });
   }
 }
 
-async function requestJson(url, options) {
-  const response = await fetch(url, options);
+async function requestJson(url, { json, token, headers, ...options } = {}) {
+  const requestHeaders = { ...headers };
+  if (json !== undefined) requestHeaders["Content-Type"] = "application/json";
+  if (token !== undefined) requestHeaders.Authorization = `Bearer ${token}`;
+  const response = await fetch(url, {
+    ...options,
+    headers: requestHeaders,
+    ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+  });
+  if (response.status === 204) return undefined;
   const result = await response.json().catch(() => ({
     error: "The server returned an invalid response",
   }));
   if (!response.ok) {
-    throw new Error(result.error ?? `Request failed (${response.status})`);
+    const error = new Error(result.error ?? `Request failed (${response.status})`);
+    error.code = result.code;
+    error.status = response.status;
+    throw error;
   }
   return result;
+}
+
+function agentSessionUrl(sessionId) {
+  return `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}`;
 }

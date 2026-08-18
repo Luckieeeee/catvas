@@ -8,6 +8,7 @@ import {
   CanvasStore,
   CanvasVersionConflictError,
 } from "./database/canvas-store.js";
+import { AgentSessionService } from "./agent-session-service.js";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const databasePath = process.env.CANVAS_DB_PATH ?? resolve(projectRoot, "data/canvases.sqlite");
@@ -15,7 +16,97 @@ if (databasePath !== ":memory:") {
   mkdirSync(dirname(databasePath), { recursive: true });
 }
 const store = new CanvasStore(databasePath);
+const agentSessions = new AgentSessionService();
 const port = Number(process.env.PORT ?? 4173);
+const apiRoutes = [
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions$/,
+    handle: async ({ readBody }) => {
+      const { canvasId } = await readBody();
+      return [201, agentSessions.createSession({
+        canvasId,
+        baseUrl: `http://127.0.0.1:${port}`,
+      })];
+    },
+  },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/claim$/,
+    handle: async ({ params, readBody, token }) => {
+      const { identity } = await readBody();
+      return [200, agentSessions.claim(params.sessionId, token, identity)];
+    },
+  },
+  {
+    method: "GET",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)$/,
+    handle: ({ params, token }) => [200, agentSessions.getSession(params.sessionId, token)],
+  },
+  {
+    method: "GET",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/events$/,
+    handle: async ({ params, signal, token, url }) => [200, await agentSessions.getEvents(params.sessionId, token, {
+      cursor: url.searchParams.get("cursor") ?? 0,
+      signal,
+      waitMs: url.searchParams.get("wait") ?? 25_000,
+    })],
+  },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/events$/,
+    handle: async ({ params, readBody, token }) => [
+      201,
+      agentSessions.publish(params.sessionId, token, await readBody()),
+    ],
+  },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/disconnect$/,
+    handle: ({ params, token }) => [200, agentSessions.disconnect(params.sessionId, token)],
+  },
+  {
+    method: "DELETE",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)$/,
+    handle: ({ params, token }) => {
+      agentSessions.revoke(params.sessionId, token);
+      return [204];
+    },
+  },
+  {
+    method: "GET",
+    path: /^\/api\/canvases$/,
+    handle: () => [200, { canvases: store.listCanvases() }],
+  },
+  {
+    method: "POST",
+    path: /^\/api\/canvases\/save$/,
+    handle: async ({ readBody }) => {
+      const body = await readBody();
+      const canvas = store.saveCanvas({
+        id: body.id,
+        title: body.title,
+        expectedVersion: body.expectedVersion,
+        document: body.document,
+      });
+      return [body.id ? 200 : 201, { canvas }];
+    },
+  },
+  {
+    method: "GET",
+    path: /^\/api\/canvases\/(?<id>[^/]+)\/versions$/,
+    handle: ({ params }) => [200, { versions: store.listVersions(params.id) }],
+  },
+  {
+    method: "GET",
+    path: /^\/api\/canvases\/(?<id>[^/]+)$/,
+    handle: ({ params, url }) => {
+      const versionValue = url.searchParams.get("version");
+      const version = versionValue === null ? undefined : Number(versionValue);
+      return [200, store.getCanvas(params.id, version)];
+    },
+  },
+];
 
 const server = createServer(async (request, response) => {
   try {
@@ -36,6 +127,7 @@ server.listen(port, "127.0.0.1", () => {
 });
 
 function shutdown() {
+  agentSessions.close();
   server.close(() => {
     store.close();
     process.exit(0);
@@ -46,40 +138,50 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 async function handleApi(request, response, url) {
-  if (request.method === "GET" && url.pathname === "/api/canvases") {
-    sendJson(response, 200, { canvases: store.listCanvases() });
+  const match = matchApiRoute(request.method, url.pathname);
+  if (match === undefined) {
+    sendJson(response, 404, { error: "Not found" });
     return;
   }
 
-  if (request.method === "POST" && url.pathname === "/api/canvases/save") {
-    const body = await readJsonBody(request);
-    const canvas = store.saveCanvas({
-      id: body.id,
-      title: body.title,
-      expectedVersion: body.expectedVersion,
-      document: body.document,
-    });
-    sendJson(response, body.id ? 200 : 201, { canvas });
+  const [statusCode, body] = await match.route.handle({
+    params: match.params,
+    readBody: () => readJsonBody(request),
+    signal: responseAbortSignal(response),
+    token: bearerToken(request),
+    url,
+  });
+  sendApiResponse(response, statusCode, body);
+}
+
+function matchApiRoute(method, pathname) {
+  for (const route of apiRoutes) {
+    if (route.method !== method) continue;
+    const match = route.path.exec(pathname);
+    if (match === null) continue;
+    const params = Object.fromEntries(
+      Object.entries(match.groups ?? {}).map(([name, value]) => [name, decodeURIComponent(value)]),
+    );
+    return { route, params };
+  }
+  return undefined;
+}
+
+function sendApiResponse(response, statusCode, body) {
+  if (body === undefined) {
+    response.writeHead(statusCode);
+    response.end();
     return;
   }
+  sendJson(response, statusCode, body);
+}
 
-  const versionsMatch = /^\/api\/canvases\/([^/]+)\/versions$/.exec(url.pathname);
-  if (request.method === "GET" && versionsMatch !== null) {
-    const id = decodeURIComponent(versionsMatch[1]);
-    sendJson(response, 200, { versions: store.listVersions(id) });
-    return;
-  }
-
-  const canvasMatch = /^\/api\/canvases\/([^/]+)$/.exec(url.pathname);
-  if (request.method === "GET" && canvasMatch !== null) {
-    const id = decodeURIComponent(canvasMatch[1]);
-    const versionValue = url.searchParams.get("version");
-    const version = versionValue === null ? undefined : Number(versionValue);
-    sendJson(response, 200, store.getCanvas(id, version));
-    return;
-  }
-
-  sendJson(response, 404, { error: "Not found" });
+function responseAbortSignal(response) {
+  const controller = new AbortController();
+  response.once("close", () => {
+    if (!response.writableEnded) controller.abort();
+  });
+  return controller.signal;
 }
 
 function serveFile(request, response, pathname) {
@@ -146,11 +248,21 @@ function handleError(response, error) {
     return;
   }
   const statusCode = Number(error?.statusCode) || 500;
-  console.error(error);
-  sendJson(response, statusCode, { error: statusCode === 500 ? "Internal server error" : error.message });
+  if (statusCode === 500) console.error(error);
+  sendJson(response, statusCode, {
+    error: statusCode === 500 ? "Internal server error" : error.message,
+    code: error?.code,
+    ...error?.details,
+  });
+}
+
+function bearerToken(request) {
+  const match = /^Bearer (.+)$/i.exec(request.headers.authorization ?? "");
+  return match?.[1];
 }
 
 function sendJson(response, statusCode, value) {
+  if (response.destroyed || response.writableEnded) return;
   if (response.headersSent) {
     response.end();
     return;
