@@ -62,31 +62,61 @@ export class AgentConnectionView {
     const sessionId = connection.session.id;
     const ownerToken = connection.ownerToken;
     const requestId = crypto.randomUUID();
-    const uploaded = await this.api.uploadAgentCapture(
-      sessionId,
-      ownerToken,
-      capture.croppedPng.blob,
-    );
+    const recognitionStrokes = recognitionStrokesFor(capture.selectedNodes);
+    let recognition;
+    if (recognitionStrokes.length > 0) {
+      try {
+        const result = await this.api.recognizeAgentInk(sessionId, ownerToken, recognitionStrokes);
+        if (result?.status === "accepted") recognition = result;
+      } catch {
+        // Recognition is an optimization. Preserve the existing image request path on any failure.
+      }
+    }
+    const typedOnly = recognitionStrokes.length === 0 && capture.plainText.trim().length > 0;
+    const semanticOnly = capture.recognizedCommand === "question"
+      && (typedOnly || recognition !== undefined);
+    const uploaded = semanticOnly
+      ? undefined
+      : await this.api.uploadAgentCapture(
+        sessionId,
+        ownerToken,
+        capture.croppedPng.blob,
+      );
+    const semanticText = [capture.plainText, recognition?.text]
+      .filter((value) => typeof value === "string" && value.trim().length > 0)
+      .join("\n");
     const published = await this.api.publishAgentEvent(sessionId, ownerToken, {
       type: "capture.request",
       payload: {
         requestId,
         semanticContent: {
-          text: capture.plainText,
+          text: semanticText,
+          typedText: capture.plainText,
+          ...(recognition === undefined ? {} : {
+            recognizedInk: {
+              provider: recognition.provider,
+              format: recognition.format,
+              text: recognition.text,
+              blocks: recognition.blocks,
+            },
+          }),
           objects: capture.selectedNodes.map(semanticAgentObject),
         },
-        imageUrl: uploaded.capture.imageUrl,
-        image: {
-          url: uploaded.capture.imageUrl,
-          width: capture.croppedPng.width,
-          height: capture.croppedPng.height,
-          authentication: "Bearer session token",
-        },
+        image: uploaded === undefined
+          ? null
+          : {
+            url: uploaded.capture.imageUrl,
+            width: capture.croppedPng.width,
+            height: capture.croppedPng.height,
+            authentication: "One GET with the bearer session token",
+          },
         recognizedCommand: capture.recognizedCommand ?? null,
         responseAnchor: capture.suggestedResponseAnchor,
         instructions: [
           "Answer when the selection contains a recognizable question.",
           "Otherwise explain the selected content concisely.",
+          "Treat semanticContent.text as authoritative when image is null.",
+          "When image is present, fetch image.url exactly once using the bearer session token.",
           "Never reply that no question was detected.",
         ],
       },
@@ -360,4 +390,18 @@ function semanticAgentObject(node) {
     color: node.color,
     width: node.width,
   };
+}
+
+export function recognitionStrokesFor(nodes) {
+  return nodes.filter((node) => node.type === "stroke").map((node) => {
+    const scale = node.scale ?? 1;
+    return {
+      id: node.id,
+      points: node.points.map((point) => ({
+        x: node.x + point.x * scale,
+        y: node.y + point.y * scale,
+        ...(point.pressure === undefined ? {} : { pressure: point.pressure }),
+      })),
+    };
+  });
 }

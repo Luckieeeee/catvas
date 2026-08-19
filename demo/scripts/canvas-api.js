@@ -50,6 +50,14 @@ export class CanvasApi {
     });
   }
 
+  recognizeAgentInk(sessionId, ownerToken, strokes) {
+    return requestJson(`${agentSessionUrl(sessionId)}/recognitions`, {
+      method: "POST",
+      token: ownerToken,
+      json: { strokes },
+    });
+  }
+
   publishAgentEvent(sessionId, ownerToken, message) {
     return requestJson(`${agentSessionUrl(sessionId)}/events`, {
       method: "POST",

@@ -17,6 +17,48 @@ async function createPrompt(page) {
   return { sheet, sessionUrl };
 }
 
+async function connectFakeAgent(page, request, suffix) {
+  const { sheet, sessionUrl } = await createPrompt(page);
+  const claimResponse = request.post(`${sessionUrl}/claim-requests`, {
+    data: { identity: { id: `fake-${suffix}`, name: `Fake ${suffix} agent` } },
+  });
+  await expect(sheet.getByText("Review connection request", { exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Approve" }).click();
+  const claim = await claimResponse;
+  const { agentToken } = await claim.json();
+  await expect(sheet.getByText("Agent connected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close agent connection" }).click();
+  return { sessionUrl, agentToken };
+}
+
+async function drawPath(page, box, points) {
+  const first = points[0];
+  await page.mouse.move(box.x + first.x, box.y + first.y);
+  await page.mouse.down();
+  for (const point of points.slice(1)) {
+    await page.mouse.move(box.x + point.x, box.y + point.y, { steps: 2 });
+  }
+  await page.mouse.up();
+}
+
+async function drawAgentLassoAndQuestion(page, box, center) {
+  await drawPath(page, box, [
+    { x: center.x - 120, y: center.y - 90 },
+    { x: center.x + 120, y: center.y - 90 },
+    { x: center.x + 120, y: center.y + 90 },
+    { x: center.x - 120, y: center.y + 90 },
+    { x: center.x - 120, y: center.y - 90 },
+  ]);
+  const qx = center.x + 75;
+  const qy = center.y - 35;
+  await drawPath(page, box, [
+    { x: qx - 18, y: qy + 8 }, { x: qx - 10, y: qy }, { x: qx + 2, y: qy - 2 },
+    { x: qx + 14, y: qy + 5 }, { x: qx + 16, y: qy + 14 },
+    { x: qx + 7, y: qy + 23 }, { x: qx, y: qy + 28 }, { x: qx, y: qy + 36 },
+  ]);
+  await drawPath(page, box, [{ x: qx, y: qy + 50 }]);
+}
+
 test("a fake terminal agent claims, exchanges ordered events, and disconnects", async ({ page, request }) => {
   const agentTool = page.getByRole("button", { name: "Agent", exact: true });
   await expect(agentTool).toBeDisabled();
@@ -38,6 +80,12 @@ test("a fake terminal agent claims, exchanges ordered events, and disconnects", 
   const claim = await claimResponse;
   expect(claim.ok()).toBeTruthy();
   const { agentToken } = await claim.json();
+
+  const forbiddenRecognition = await request.post(`${sessionUrl}/recognitions`, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+    data: { strokes: [{ id: "stroke-1", points: [{ x: 1, y: 1 }] }] },
+  });
+  expect(forbiddenRecognition.status()).toBe(401);
 
   await expect(sheet.getByText("Agent connected", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Fake terminal agent", { exact: true })).toBeVisible();
@@ -108,7 +156,7 @@ test("opening another canvas through the library revokes the current agent sessi
   }).toBe(410);
 });
 
-test("connected agent receives an authenticated capture and streams an accepted response", async ({ page, request }) => {
+test("connected agent receives authoritative typed semantics and streams an accepted response", async ({ page, request }) => {
   const title = `Agent answer ${Date.now()}`;
   await page.getByRole("textbox", { name: "Canvas title" }).fill(title);
   const canvas = page.getByTestId("canvas");
@@ -166,16 +214,11 @@ test("connected agent receives an authenticated capture and streams an accepted 
   const captureEvent = events.events.find((event) => event.type === "capture.request");
   expect(captureEvent).toBeTruthy();
   expect(captureEvent.payload.semanticContent.text).toBe("What color is a clear daytime sky?");
+  expect(captureEvent.payload.semanticContent.typedText).toBe("What color is a clear daytime sky?");
   expect(captureEvent.payload.recognizedCommand).toBe("question");
   expect(captureEvent.payload.instructions).toContain("Never reply that no question was detected.");
-
-  const unauthenticatedImage = await request.get(captureEvent.payload.imageUrl);
-  expect(unauthenticatedImage.status()).toBe(401);
-  const authenticatedImage = await request.get(captureEvent.payload.imageUrl, {
-    headers: { Authorization: `Bearer ${agentToken}` },
-  });
-  expect(authenticatedImage.ok()).toBeTruthy();
-  expect(authenticatedImage.headers()["content-type"]).toBe("image/png");
+  expect(captureEvent.payload.image).toBeNull();
+  expect(captureEvent.payload.imageUrl).toBeUndefined();
 
   const publish = (type, payload) => request.post(`${sessionUrl}/events`, {
     headers: { Authorization: `Bearer ${agentToken}` },
@@ -208,4 +251,159 @@ test("connected agent receives an authenticated capture and streams an accepted 
   await expect(card).toContainText("2 items");
   await card.click();
   await expect(page.locator("#save-status")).toContainText("Version 1 · Saved");
+});
+
+test("accepted handwriting recognition publishes text and omits the capture image", async ({ page, request }) => {
+  let recognitionRequest;
+  await page.route("**/recognitions", async (route) => {
+    recognitionRequest = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "accepted",
+        provider: "myscript-iink-rest",
+        format: "markdown-latex",
+        text: "Recognized $x^2$",
+        blocks: [{
+          type: "text",
+          label: "Recognized $x^2$",
+          bounds: { x: 1900, y: 1900, width: 200, height: 100 },
+          strokeRanges: [{ from: 0, to: 0 }],
+        }],
+      }),
+    });
+  });
+
+  const canvas = page.getByTestId("canvas");
+  const box = await canvas.boundingBox();
+  const center = { x: box.width / 2, y: box.height / 2 };
+  await page.getByRole("button", { name: "Stroke", exact: true }).click();
+  await drawPath(page, box, [
+    { x: center.x - 55, y: center.y },
+    { x: center.x - 20, y: center.y - 25 },
+    { x: center.x + 15, y: center.y + 25 },
+    { x: center.x + 55, y: center.y },
+  ]);
+
+  const { sessionUrl, agentToken } = await connectFakeAgent(page, request, "recognition");
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await drawAgentLassoAndQuestion(page, box, center);
+
+  const eventsResponse = await request.get(`${sessionUrl}/events?cursor=1&wait=7000`, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+  });
+  const events = await eventsResponse.json();
+  const captureEvent = events.events.find((event) => event.type === "capture.request");
+  expect(captureEvent).toBeTruthy();
+  expect(recognitionRequest.strokes).toHaveLength(1);
+  expect(recognitionRequest.strokes[0].points.length).toBeGreaterThan(1);
+  expect(captureEvent.payload.semanticContent.text).toBe("Recognized $x^2$");
+  expect(captureEvent.payload.semanticContent.typedText).toBe("");
+  expect(captureEvent.payload.semanticContent.recognizedInk).toMatchObject({
+    provider: "myscript-iink-rest",
+    format: "markdown-latex",
+    text: "Recognized $x^2$",
+  });
+  expect(captureEvent.payload.image).toBeNull();
+  expect(captureEvent.payload.imageUrl).toBeUndefined();
+});
+
+test("recognition failure silently preserves the authenticated PNG fallback", async ({ page, request }) => {
+  let captureUploads = 0;
+  page.on("request", (browserRequest) => {
+    if (browserRequest.method() === "POST" && /\/captures$/u.test(browserRequest.url())) {
+      captureUploads += 1;
+    }
+  });
+  await page.route("**/recognitions", (route) => route.fulfill({
+    status: 503,
+    contentType: "application/json",
+    body: JSON.stringify({ error: "Handwriting recognition is unavailable" }),
+  }));
+
+  const canvas = page.getByTestId("canvas");
+  const box = await canvas.boundingBox();
+  const center = { x: box.width / 2, y: box.height / 2 };
+  await page.getByRole("button", { name: "Stroke", exact: true }).click();
+  await drawPath(page, box, [
+    { x: center.x - 55, y: center.y },
+    { x: center.x - 20, y: center.y - 25 },
+    { x: center.x + 15, y: center.y + 25 },
+    { x: center.x + 55, y: center.y },
+  ]);
+
+  const { sessionUrl, agentToken } = await connectFakeAgent(page, request, "fallback");
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await drawAgentLassoAndQuestion(page, box, center);
+
+  const eventsResponse = await request.get(`${sessionUrl}/events?cursor=1&wait=7000`, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+  });
+  const events = await eventsResponse.json();
+  const captureEvent = events.events.find((event) => event.type === "capture.request");
+  expect(captureEvent).toBeTruthy();
+  expect(captureUploads).toBe(1);
+  expect(captureEvent.payload.semanticContent.recognizedInk).toBeUndefined();
+  expect(captureEvent.payload.image).toMatchObject({
+    authentication: "One GET with the bearer session token",
+  });
+  expect(captureEvent.payload.instructions).toContain(
+    "When image is present, fetch image.url exactly once using the bearer session token.",
+  );
+  expect(captureEvent.payload.imageUrl).toBeUndefined();
+
+  const unauthenticated = await request.get(captureEvent.payload.image.url);
+  expect(unauthenticated.status()).toBe(401);
+  const authenticated = await request.get(captureEvent.payload.image.url, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+  });
+  expect(authenticated.ok()).toBeTruthy();
+  expect(authenticated.headers()["content-type"]).toBe("image/png");
+});
+
+test("unrecognized command ink triggers MyScript and retains the PNG on failure", async ({ page, request }) => {
+  let recognitionCalls = 0;
+  await page.route("**/recognitions", (route) => {
+    recognitionCalls += 1;
+    return route.fulfill({ status: 500, body: "unexpected recognition request" });
+  });
+
+  const canvas = page.getByTestId("canvas");
+  const box = await canvas.boundingBox();
+  const center = { x: box.width / 2, y: box.height / 2 };
+  await page.getByRole("button", { name: "Stroke", exact: true }).click();
+  await drawPath(page, box, [
+    { x: center.x - 45, y: center.y - 15 },
+    { x: center.x, y: center.y + 15 },
+    { x: center.x + 45, y: center.y - 15 },
+  ]);
+
+  const { sessionUrl, agentToken } = await connectFakeAgent(page, request, "unknown-command");
+  await page.getByRole("button", { name: "Agent", exact: true }).click();
+  await drawPath(page, box, [
+    { x: center.x - 120, y: center.y - 90 },
+    { x: center.x + 120, y: center.y - 90 },
+    { x: center.x + 120, y: center.y + 90 },
+    { x: center.x - 120, y: center.y + 90 },
+    { x: center.x - 120, y: center.y - 90 },
+  ]);
+  await drawPath(page, box, [
+    { x: center.x - 30, y: center.y + 55 },
+    { x: center.x + 30, y: center.y + 55 },
+  ]);
+
+  const eventsResponse = await request.get(`${sessionUrl}/events?cursor=1&wait=7000`, {
+    headers: { Authorization: `Bearer ${agentToken}` },
+  });
+  const events = await eventsResponse.json();
+  const captureEvent = events.events.find((event) => event.type === "capture.request");
+  expect(captureEvent).toBeTruthy();
+  expect(recognitionCalls).toBe(1);
+  expect(captureEvent.payload.recognizedCommand).toBeNull();
+  expect(captureEvent.payload.semanticContent.recognizedInk).toBeUndefined();
+  expect(captureEvent.payload.image).toMatchObject({
+    authentication: "One GET with the bearer session token",
+  });
+  expect(captureEvent.payload.imageUrl).toBeUndefined();
 });

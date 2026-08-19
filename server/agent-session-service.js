@@ -171,6 +171,13 @@ export class AgentSessionService {
     return { session: this.describe(session) };
   }
 
+  authorizeOwnerOperation(sessionId, token) {
+    const session = this.requireSession(sessionId);
+    this.authenticateOwner(session, token);
+    this.requireStatus(session, "connected");
+    session.lastActivityAt = this.now();
+  }
+
   publish(sessionId, token, message) {
     const session = this.requireSession(sessionId);
     const role = this.authenticate(session, token);
@@ -541,7 +548,8 @@ function createBootstrapPrompt(sessionUrl) {
     "The approval response returns an agentToken. Keep it in memory and use it as a bearer token to:",
     "- GET <Session URL>/events?cursor=0&wait=25000 to long-poll ordered events.",
     '- POST <Session URL>/events with {"type":"<event-type>","payload":<json>} to publish.',
-    "Canvas requests arrive as capture.request events. Fetch payload.imageUrl with the same bearer token.",
+    "Canvas requests arrive as capture.request events. payload.semanticContent.text is authoritative when payload.image is null.",
+    "Only when payload.image is present, fetch payload.image.url exactly once with the same bearer token for additional visual context; do not probe it without authentication.",
     "If payload.semanticContent contains a recognizable question, answer it. Otherwise explain the selected content concisely.",
     "Never reply that no question was detected.",
     "Stream text with capture.response.delta and payload {requestId,textDelta}.",

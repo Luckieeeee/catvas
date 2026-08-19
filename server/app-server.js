@@ -9,6 +9,7 @@ import {
   CanvasVersionConflictError,
 } from "./database/canvas-store.js";
 import { AgentSessionService } from "./agent-session-service.js";
+import { MyScriptRecognitionService } from "./myscript-recognition-service.js";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const databasePath = process.env.CANVAS_DB_PATH ?? resolve(projectRoot, "data/canvases.sqlite");
@@ -17,8 +18,24 @@ if (databasePath !== ":memory:") {
 }
 const store = new CanvasStore(databasePath);
 const agentSessions = new AgentSessionService();
+const inkRecognition = new MyScriptRecognitionService({
+  applicationKey: process.env.MYSCRIPT_APPLICATION_KEY,
+  hmacKey: process.env.MYSCRIPT_HMAC_KEY,
+  apiUrl: process.env.MYSCRIPT_API_URL,
+  language: process.env.MYSCRIPT_LANGUAGE,
+  inputDpi: process.env.MYSCRIPT_INPUT_DPI,
+  timeoutMs: process.env.MYSCRIPT_TIMEOUT_MS,
+});
 const port = Number(process.env.PORT ?? 4173);
 const apiRoutes = [
+  {
+    method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/recognitions$/,
+    handle: async ({ params, readBody, signal, token }) => {
+      agentSessions.authorizeOwnerOperation(params.sessionId, token);
+      return [200, await inkRecognition.recognize(await readBody(), { signal })];
+    },
+  },
   {
     method: "POST",
     path: /^\/api\/v1\/agent-sessions$/,
@@ -153,6 +170,9 @@ const server = createServer(async (request, response) => {
 server.listen(port, "127.0.0.1", () => {
   console.log(`Catvas app: http://127.0.0.1:${port}/demo/`);
   console.log(`Database: ${databasePath}`);
+  console.log(inkRecognition.configured
+    ? "MyScript recognition: enabled"
+    : "MyScript recognition: disabled (set MYSCRIPT_APPLICATION_KEY and MYSCRIPT_HMAC_KEY)");
 });
 
 function shutdown() {

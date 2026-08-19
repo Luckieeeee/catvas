@@ -166,13 +166,34 @@ commits no response object. Command annotation ink remains visible through revie
 transient, so the user's `?` disappears after either Accept or Discard.
 
 The canvas publishes `capture.request` with a request ID, semantic text/object summaries,
-recognized command, suggested response anchor, and an absolute PNG URL. The URL requires
-the session bearer token. Agents stream `capture.response.delta` events with
+recognized command, suggested response anchor, and, when visual fallback is needed, an
+absolute PNG URL. The URL requires the session bearer token. When `image` is `null`,
+`semanticContent.text` is authoritative and no image fetch is needed. Agents stream
+`capture.response.delta` events with
 `{requestId,textDelta}`, then publish `capture.response.completed` with the same request
 ID (and optionally a final `text`). `capture.response.failed` accepts
 `{requestId,message}`. The generated bootstrap prompt includes the behavioral contract:
 answer recognizable questions, otherwise explain the selection concisely, and never
 respond that no question was detected.
+
+### MyScript handwriting recognition
+
+The demo can recognize lasso-selected handwritten text and math through the MyScript
+iink REST API before publishing an agent request. Recognition runs only for the existing
+question-mark command. A complete text/math result is sent as Markdown with LaTeX and
+skips capture upload; unavailable, incomplete, or non-text recognition silently uses the
+PNG path above. Credentials stay in the Node server and are never sent to the browser.
+
+Set both required values when starting the demo:
+
+```sh
+MYSCRIPT_APPLICATION_KEY=... MYSCRIPT_HMAC_KEY=... npm run demo
+```
+
+Optional settings are `MYSCRIPT_API_URL` (the MyScript Cloud recognize endpoint by
+default), `MYSCRIPT_LANGUAGE` (`en_US`), `MYSCRIPT_INPUT_DPI` (`96`), and
+`MYSCRIPT_TIMEOUT_MS` (`2500`). The server makes one recognition attempt with no retry.
+If either credential is absent, the existing PNG workflow remains unchanged.
 
 `beginCreate` and `beginEdit` return detached, frozen initial session values for a
 renderer to present. Starting a session cancels any uncommitted session. A complete

@@ -45,6 +45,11 @@ test("requires owner approval and keeps credentials out of the bootstrap prompt"
   assert.equal(created.ownerToken, "token-1");
   assert.doesNotMatch(created.bootstrapPrompt, /token-\d|Authorization:|claim token/iu);
   assert.match(created.bootstrapPrompt, /claim-requests/);
+  assert.match(created.bootstrapPrompt, /semanticContent\.text is authoritative/);
+  assert.match(
+    created.bootstrapPrompt,
+    /Only when payload\.image is present, fetch payload\.image\.url exactly once.*do not probe it without authentication/,
+  );
   assert.throws(
     () => service.createSession({ canvasId: "canvas-1", baseUrl: "http://localhost:4173" }),
     (error) => error instanceof AgentSessionError && error.code === "canvas_session_exists",
@@ -215,6 +220,11 @@ test("capture images require session authentication and are cleared on terminati
   const { service } = createHarness();
   t.after(() => service.close());
   const { created, claimed } = await createAndClaim(service);
+  assert.doesNotThrow(() => service.authorizeOwnerOperation(created.session.id, created.ownerToken));
+  assert.throws(
+    () => service.authorizeOwnerOperation(created.session.id, claimed.agentToken),
+    (error) => error.code === "invalid_token",
+  );
   const stored = service.addCapture(created.session.id, created.ownerToken, {
     bytes: Buffer.from("png bytes"),
     contentType: "image/png",
