@@ -1,5 +1,7 @@
 import { clamp, type Point } from "../canvas/geometry.js";
 import type { CanvasNode } from "../document/model.js";
+import type { CanvasTextDocument } from "../document/model.js";
+import type { CanvasOperation, CanvasOperationsMessage } from "./canvas-operation.js";
 import {
   boundsIntersect,
   type SelectionBounds,
@@ -19,6 +21,10 @@ export interface AgentCaptureImage {
 }
 
 export interface AgentCapture {
+  /** Stable ID shared by every event in this editing run. */
+  readonly runId: string;
+  /** Exact committed document on which streamed operations must be based. */
+  readonly canvasSnapshot: Readonly<CanvasTextDocument>;
   readonly lasso: {
     /** A simplified, closed page-space polygon. */
     readonly polygon: readonly Point[];
@@ -45,10 +51,18 @@ export type AgentRunState =
 export interface AgentCaptureResponder {
   /** Appends a streamed text fragment to the add-only preview. */
   appendText(delta: string): void;
+  /** Validates and previews one versioned operation message atomically. */
+  applyOperations(message: CanvasOperationsMessage | readonly CanvasOperation[]): void;
   /** Finishes the response. A final full text value may replace streamed text. */
   complete(text?: string): void;
+  /** Completes an operation run and exposes its patch for review. */
+  completeOperations(): void;
   /** Presents a recoverable inline failure state. */
   fail(message?: string): void;
+  /** Handles cancellation reported by the remote agent. */
+  cancelled(message?: string): void;
+  /** Registers the transport callback used by the inline Stop action. */
+  onStopRequested(handler: () => void | Promise<void>): void;
 }
 
 export interface AgentResponsePlacement {

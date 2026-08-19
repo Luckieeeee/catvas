@@ -1,5 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
+import { createBootstrapPrompt } from "./agent-bootstrap-prompt.js";
+
 const TEN_MINUTES = 10 * 60 * 1_000;
 const THIRTY_MINUTES = 30 * 60 * 1_000;
 const TERMINAL_SESSION_RETENTION = 5 * 60 * 1_000;
@@ -76,6 +78,7 @@ export class AgentSessionService {
       nextCursor: 1,
       waiters: new Set(),
       captures: new Map(),
+      cancelledRuns: new Set(),
       nextCaptureId: 1,
     };
     this.sessions.set(id, session);
@@ -179,13 +182,44 @@ export class AgentSessionService {
   }
 
   publish(sessionId, token, message) {
+    const [event] = this.publishEvents(sessionId, token, [message]);
+    return { event };
+  }
+
+  publishBatch(sessionId, token, messages) {
+    if (!Array.isArray(messages) || messages.length === 0 || messages.length > 10) {
+      throw new AgentSessionError(400, "invalid_event_batch", "Event batches must contain from 1 through 10 messages");
+    }
+    const events = this.publishEvents(sessionId, token, messages);
+    return { events, cursor: events.at(-1).cursor };
+  }
+
+  publishEvents(sessionId, token, messages) {
     const session = this.requireSession(sessionId);
     const role = this.authenticate(session, token);
     this.requireStatus(session, "connected");
-    const normalized = validateMessage(message, this.maxEventBytes);
+    const normalizedMessages = messages.map((message) => validateMessage(message, this.maxEventBytes));
+    const cancelledRuns = new Set(session.cancelledRuns);
+    for (const message of normalizedMessages) this.validateRunEvent(cancelledRuns, role, message);
+    session.cancelledRuns = cancelledRuns;
     session.lastActivityAt = this.now();
-    const event = this.appendEvent(session, { ...normalized, sender: role });
-    return { event };
+    const events = normalizedMessages.map((message) =>
+      this.appendEvent(session, { ...message, sender: role }, false));
+    this.resolveWaiters(session);
+    return events;
+  }
+
+  validateRunEvent(cancelledRuns, role, message) {
+    const runId = message.payload?.runId;
+    if (
+      role === "agent" && message.type === "run.operations" &&
+      typeof runId === "string" && cancelledRuns.has(runId)
+    ) {
+      throw new AgentSessionError(409, "run_cancelled", "This canvas run has been cancelled");
+    }
+    if (message.type === "run.cancelled" && typeof runId === "string") {
+      cancelledRuns.add(runId);
+    }
   }
 
   addCapture(sessionId, token, { bytes, contentType }) {
@@ -373,7 +407,7 @@ export class AgentSessionService {
     }
   }
 
-  appendEvent(session, { type, payload, sender }) {
+  appendEvent(session, { type, payload, sender }, resolve = true) {
     const event = Object.freeze({
       cursor: session.nextCursor++,
       type,
@@ -385,7 +419,7 @@ export class AgentSessionService {
     if (session.events.length > this.maxRetainedEvents) {
       session.events.splice(0, session.events.length - this.maxRetainedEvents);
     }
-    this.resolveWaiters(session);
+    if (resolve) this.resolveWaiters(session);
     return event;
   }
 
@@ -534,28 +568,4 @@ function tokensEqual(expected, received) {
   const left = Buffer.from(expected);
   const right = Buffer.from(received);
   return left.length === right.length && timingSafeEqual(left, right);
-}
-
-function createBootstrapPrompt(sessionUrl) {
-  return [
-    "Connect to this local Canvas agent session.",
-    "",
-    `Session URL: ${sessionUrl}`,
-    "",
-    "Request access by POSTing JSON to <Session URL>/claim-requests.",
-    'Body: {"identity":{"id":"<stable-agent-id>","name":"<display name>"}}',
-    "Keep the request open while the canvas owner reviews and approves it.",
-    "The approval response returns an agentToken. Keep it in memory and use it as a bearer token to:",
-    "- GET <Session URL>/events?cursor=0&wait=25000 to long-poll ordered events.",
-    '- POST <Session URL>/events with {"type":"<event-type>","payload":<json>} to publish.',
-    "Canvas requests arrive as capture.request events. payload.semanticContent.text is authoritative when payload.image is null.",
-    "Only when payload.image is present, fetch payload.image.url exactly once with the same bearer token for additional visual context; do not probe it without authentication.",
-    "If payload.semanticContent contains a recognizable question, answer it. Otherwise explain the selected content concisely.",
-    "Never reply that no question was detected.",
-    "Stream text with capture.response.delta and payload {requestId,textDelta}.",
-    "Finish with capture.response.completed and payload {requestId}; alternatively send the entire answer as payload.text on the completed event.",
-    "Report failures with capture.response.failed and payload {requestId,message}.",
-    "- POST <Session URL>/disconnect to disconnect.",
-    "Advance the cursor to the cursor returned by each event poll.",
-  ].join("\n");
 }

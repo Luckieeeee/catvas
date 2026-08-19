@@ -1,3 +1,7 @@
+import { publishCanvasChanged, requestAgentCapture } from "./agent-run-client.js";
+
+export { recognitionStrokesFor } from "./agent-run-client.js";
+
 const POLL_DELAYS = {
   connected: 2_000,
   waiting: 750,
@@ -55,98 +59,11 @@ export class AgentConnectionView {
   }
 
   async requestCapture(capture, responder) {
-    const connection = this.connection;
-    if (connection?.session.status !== "connected") {
-      throw new Error("The agent is no longer connected.");
-    }
-    const sessionId = connection.session.id;
-    const ownerToken = connection.ownerToken;
-    const requestId = crypto.randomUUID();
-    const recognitionStrokes = recognitionStrokesFor(capture.selectedNodes);
-    let recognition;
-    if (recognitionStrokes.length > 0) {
-      try {
-        const result = await this.api.recognizeAgentInk(sessionId, ownerToken, recognitionStrokes);
-        if (result?.status === "accepted") recognition = result;
-      } catch {
-        // Recognition is an optimization. Preserve the existing image request path on any failure.
-      }
-    }
-    const typedOnly = recognitionStrokes.length === 0 && capture.plainText.trim().length > 0;
-    const semanticOnly = capture.recognizedCommand === "question"
-      && (typedOnly || recognition !== undefined);
-    const uploaded = semanticOnly
-      ? undefined
-      : await this.api.uploadAgentCapture(
-        sessionId,
-        ownerToken,
-        capture.croppedPng.blob,
-      );
-    const semanticText = [capture.plainText, recognition?.text]
-      .filter((value) => typeof value === "string" && value.trim().length > 0)
-      .join("\n");
-    const published = await this.api.publishAgentEvent(sessionId, ownerToken, {
-      type: "capture.request",
-      payload: {
-        requestId,
-        semanticContent: {
-          text: semanticText,
-          typedText: capture.plainText,
-          ...(recognition === undefined ? {} : {
-            recognizedInk: {
-              provider: recognition.provider,
-              format: recognition.format,
-              text: recognition.text,
-              blocks: recognition.blocks,
-            },
-          }),
-          objects: capture.selectedNodes.map(semanticAgentObject),
-        },
-        image: uploaded === undefined
-          ? null
-          : {
-            url: uploaded.capture.imageUrl,
-            width: capture.croppedPng.width,
-            height: capture.croppedPng.height,
-            authentication: "One GET with the bearer session token",
-          },
-        recognizedCommand: capture.recognizedCommand ?? null,
-        responseAnchor: capture.suggestedResponseAnchor,
-        instructions: [
-          "Answer when the selection contains a recognizable question.",
-          "Otherwise explain the selected content concisely.",
-          "Treat semanticContent.text as authoritative when image is null.",
-          "When image is present, fetch image.url exactly once using the bearer session token.",
-          "Never reply that no question was detected.",
-        ],
-      },
-    });
+    return requestAgentCapture({ api: this.api, connection: this.connection, capture, responder });
+  }
 
-    let cursor = published.event.cursor;
-    for (;;) {
-      const batch = await this.api.getAgentEvents(sessionId, ownerToken, cursor);
-      cursor = batch.cursor;
-      for (const event of batch.events) {
-        if (event.sender !== "agent" || event.payload?.requestId !== requestId) continue;
-        if (event.type === "capture.response.delta") {
-          const delta = event.payload.textDelta ?? event.payload.delta ?? event.payload.text;
-          if (typeof delta === "string") responder.appendText(delta);
-        } else if (
-          event.type === "capture.response.completed" ||
-          event.type === "capture.response.complete" ||
-          event.type === "capture.response"
-        ) {
-          responder.complete(typeof event.payload.text === "string" ? event.payload.text : undefined);
-          return;
-        } else if (
-          event.type === "capture.response.failed" ||
-          event.type === "capture.response.error"
-        ) {
-          responder.fail(typeof event.payload.message === "string" ? event.payload.message : undefined);
-          return;
-        }
-      }
-    }
+  async notifyCanvasChanged(document, runId) {
+    await publishCanvasChanged({ api: this.api, connection: this.connection, document, runId });
   }
 
   destroy() {
@@ -377,31 +294,4 @@ export class AgentConnectionView {
 
 function createCanvasConnectionId() {
   return `open-${crypto.randomUUID()}`;
-}
-
-function semanticAgentObject(node) {
-  if (node.type === "text") {
-    return { id: node.id, type: node.type, text: node.text };
-  }
-  return {
-    id: node.id,
-    type: node.type,
-    pointCount: node.points.length,
-    color: node.color,
-    width: node.width,
-  };
-}
-
-export function recognitionStrokesFor(nodes) {
-  return nodes.filter((node) => node.type === "stroke").map((node) => {
-    const scale = node.scale ?? 1;
-    return {
-      id: node.id,
-      points: node.points.map((point) => ({
-        x: node.x + point.x * scale,
-        y: node.y + point.y * scale,
-        ...(point.pressure === undefined ? {} : { pressure: point.pressure }),
-      })),
-    };
-  });
 }

@@ -159,22 +159,32 @@ saved snapshot. The local app requires Node.js 22.5 or newer for the built-in SQ
 
 Use **Connect agent** in the demo and paste the generated bootstrap prompt into a
 terminal agent. After owner approval, the Agent tool supports the full lasso → `?` →
-streamed answer → Accept/Discard flow. A run moves through `idle`, `capturing`,
-`thinking`, `streaming`, `review`, and `failed` states. The preview is add-only and is
-not serialized; Accept commits one wrapped 48 px handwritten text object, while Discard
-commits no response object. Command annotation ink remains visible through review but is
-transient, so the user's `?` disappears after either Accept or Discard.
+streamed edit → Accept/Discard flow. A run moves through `idle`, `capturing`,
+`thinking`, `streaming`, `review`, and `failed` states. Version 1 operations can add text
+or strokes, update node content or presentation, move or scale a node, and remove a node.
+All operations stay in an `AgentPreviewPatch`: additions and updates render immediately,
+preview-deleted nodes are hidden, and the committed document and history remain untouched.
+The inline Stop pill publishes `run.cancelled` and freezes the received preview for Accept
+or Discard. Accept executes one `AgentPatchCommand`; undo and redo therefore move the whole
+run as one entry. Discard restores the exact pre-run view without adding history.
 
-The canvas publishes `capture.request` with a request ID, semantic text/object summaries,
+The canvas publishes an ordered `canvas.snapshot` and `run.started` pair with a run ID,
+followed by a compatibility `capture.request` containing semantic text/object summaries,
 recognized command, suggested response anchor, and, when visual fallback is needed, an
 absolute PNG URL. The URL requires the session bearer token. When `image` is `null`,
-`semanticContent.text` is authoritative and no image fetch is needed. Agents stream
+`semanticContent.text` is authoritative and no image fetch is needed. Editing agents stream
+`run.operations` messages and finish with `run.completed`, `run.failed`, or `run.cancelled`.
+Every operation is validated for version, type-specific fields, finite page geometry,
+message/count limits, monotonic sequence, and unique operation/addition IDs before the
+preview changes. Accepted runs publish `canvas.changed`. Legacy answer agents can stream
 `capture.response.delta` events with
 `{requestId,textDelta}`, then publish `capture.response.completed` with the same request
 ID (and optionally a final `text`). `capture.response.failed` accepts
 `{requestId,message}`. The generated bootstrap prompt includes the behavioral contract:
 answer recognizable questions, otherwise explain the selection concisely, and never
-respond that no question was detected.
+respond that no question was detected. The agent connection is persistent across runs:
+after completing a request or observing its `canvas.changed` commit, the agent resumes
+long-polling and disconnects only when the canvas owner explicitly ends the session.
 
 ### MyScript handwriting recognition
 

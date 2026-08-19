@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { recognitionStrokesFor } from "../../demo/scripts/agent-connection-view.js";
+import { recognitionStrokesFor } from "../../demo/scripts/agent-run-client.js";
 
 test("recognition stroke extraction applies anchors and object scale", () => {
   assert.deepEqual(recognitionStrokesFor([

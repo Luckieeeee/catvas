@@ -58,17 +58,18 @@ export class CanvasApi {
     });
   }
 
-  publishAgentEvent(sessionId, ownerToken, message) {
-    return requestJson(`${agentSessionUrl(sessionId)}/events`, {
+  publishAgentEvents(sessionId, ownerToken, messages) {
+    return requestJson(`${agentSessionUrl(sessionId)}/events/batch`, {
       method: "POST",
       token: ownerToken,
-      json: message,
+      json: { messages },
     });
   }
 
-  getAgentEvents(sessionId, ownerToken, cursor, wait = 25_000) {
+  getAgentEvents(sessionId, ownerToken, cursor, wait = 25_000, signal) {
     return requestJson(`${agentSessionUrl(sessionId)}/events?cursor=${encodeURIComponent(cursor)}&wait=${encodeURIComponent(wait)}`, {
       token: ownerToken,
+      signal,
     });
   }
 }

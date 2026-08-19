@@ -71,6 +71,10 @@ export interface CanvasTextRendererOptions {
     responder: AgentCaptureResponder,
   ) => void | Promise<void>;
   readonly onAgentRunStateChange?: (state: AgentRunState) => void;
+  readonly onAgentPatchAccepted?: (
+    document: Readonly<CanvasTextDocument>,
+    runId: string,
+  ) => void | Promise<void>;
   /** Primarily useful for deterministic integration tests. Defaults to 2000 ms. */
   readonly agentInactivityMs?: number;
 }
@@ -191,6 +195,9 @@ export class CanvasTextRenderer {
       ...(options.onAgentRunStateChange === undefined
         ? {}
         : { onRunStateChange: options.onAgentRunStateChange }),
+      ...(options.onAgentPatchAccepted === undefined
+        ? {}
+        : { onPatchAccepted: options.onAgentPatchAccepted }),
     });
     this.agentInteraction = {
       beginDrag: (point, pointerId) => this.agentCapture.begin(
@@ -277,12 +284,20 @@ export class CanvasTextRenderer {
     return this.agentCapture.getRunState();
   }
 
+  getAgentPreviewSnapshot(): Readonly<CanvasTextDocument> | undefined {
+    return this.agentCapture.getPreviewSnapshot();
+  }
+
   acceptAgentResponse(): boolean {
     return this.agentCapture.acceptResponse();
   }
 
   discardAgentResponse(): boolean {
     return this.agentCapture.discardResponse();
+  }
+
+  stopAgentResponse(): boolean {
+    return this.agentCapture.stopResponse();
   }
 
   setTool(tool: CanvasTool): void {
@@ -344,8 +359,9 @@ export class CanvasTextRenderer {
     this.context.lineWidth = 1 / scale;
     this.context.strokeRect(0, 0, pageWidth, pageHeight);
 
+    const presentedSnapshot = this.agentCapture.getPreviewSnapshot() ?? documentSnapshot;
     const editingId = this.interaction.getEditingNodeId();
-    for (const node of documentSnapshot.nodes) {
+    for (const node of presentedSnapshot.nodes) {
       if (node.id === editingId) {
         continue;
       }
@@ -354,7 +370,7 @@ export class CanvasTextRenderer {
     }
     const draftNode = this.interaction.getDraftNode();
     if (draftNode !== undefined) objectTypeFor(draftNode).draw(this.context, draftNode);
-    this.drawSelection(documentSnapshot);
+    this.drawSelection(presentedSnapshot);
     this.agentCapture.draw(this.context, this.transform.scale);
   }
 

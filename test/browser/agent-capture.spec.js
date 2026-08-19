@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
 test("agent lasso captures full semantics, question ink, and a bounded clean PNG", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const { createWorldStroke } = await import("/test/browser/browser-test-utils.js");
     const canvas = document.createElement("canvas");
     canvas.style.width = "600px";
     canvas.style.height = "500px";
@@ -29,24 +30,7 @@ test("agent lasso captures full semantics, question ink, and a bounded clean PNG
       onAgentCapture: resolveCapture,
     });
     const transform = renderer.getTransform();
-    const rect = canvas.getBoundingClientRect();
-    const dispatch = (type, point, pointerId) => {
-      const screen = worldToScreen(point, transform);
-      canvas.dispatchEvent(new PointerEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        pointerId,
-        pointerType: "mouse",
-        button: 0,
-        clientX: rect.left + screen.x,
-        clientY: rect.top + screen.y,
-      }));
-    };
-    const stroke = (points, pointerId) => {
-      dispatch("pointerdown", points[0], pointerId);
-      for (const point of points.slice(1)) dispatch("pointermove", point, pointerId);
-      dispatch("pointerup", points.at(-1), pointerId);
-    };
+    const stroke = createWorldStroke({ canvas, transform, worldToScreen });
 
     // The right edge crosses the label; it does not contain the whole text box.
     stroke([
@@ -91,6 +75,7 @@ test("agent lasso captures full semantics, question ink, and a bounded clean PNG
 test("Escape cancels draft lasso and annotations before dispatch", async ({ page }) => {
   const captures = await page.evaluate(async () => {
     const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const { createWorldStroke } = await import("/test/browser/browser-test-utils.js");
     const canvas = document.createElement("canvas");
     canvas.style.width = "400px";
     canvas.style.height = "400px";
@@ -105,19 +90,7 @@ test("Escape cancels draft lasso and annotations before dispatch", async ({ page
       onAgentCapture: () => { captureCount += 1; },
     });
     const transform = renderer.getTransform();
-    const rect = canvas.getBoundingClientRect();
-    const dispatch = (type, point, pointerId) => {
-      const screen = worldToScreen(point, transform);
-      canvas.dispatchEvent(new PointerEvent(type, {
-        bubbles: true, pointerId, pointerType: "mouse", button: 0,
-        clientX: rect.left + screen.x, clientY: rect.top + screen.y,
-      }));
-    };
-    const stroke = (points, pointerId) => {
-      dispatch("pointerdown", points[0], pointerId);
-      for (const point of points.slice(1)) dispatch("pointermove", point, pointerId);
-      dispatch("pointerup", points.at(-1), pointerId);
-    };
+    const stroke = createWorldStroke({ canvas, transform, worldToScreen });
     stroke([
       { x: 1000, y: 1000 }, { x: 2000, y: 1000 },
       { x: 2000, y: 2000 }, { x: 1000, y: 2000 },
@@ -136,6 +109,7 @@ test("Escape cancels draft lasso and annotations before dispatch", async ({ page
 test("discard removes question ink without changing the document", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const { createWorldStroke } = await import("/test/browser/browser-test-utils.js");
     const canvas = document.createElement("canvas");
     canvas.style.width = "500px";
     canvas.style.height = "500px";
@@ -166,23 +140,7 @@ test("discard removes question ink without changing the document", async ({ page
       onAgentCapture: (_capture, responder) => responder.complete("A response to discard."),
     });
     const transform = renderer.getTransform();
-    const rect = canvas.getBoundingClientRect();
-    const dispatch = (type, point, pointerId) => {
-      const screen = worldToScreen(point, transform);
-      canvas.dispatchEvent(new PointerEvent(type, {
-        bubbles: true,
-        pointerId,
-        pointerType: "mouse",
-        button: 0,
-        clientX: rect.left + screen.x,
-        clientY: rect.top + screen.y,
-      }));
-    };
-    const stroke = (points, pointerId) => {
-      dispatch("pointerdown", points[0], pointerId);
-      for (const point of points.slice(1)) dispatch("pointermove", point, pointerId);
-      dispatch("pointerup", points.at(-1), pointerId);
-    };
+    const stroke = createWorldStroke({ canvas, transform, worldToScreen });
     stroke([
       { x: 1300, y: 1300 }, { x: 1800, y: 1300 },
       { x: 1800, y: 1800 }, { x: 1300, y: 1800 }, { x: 1300, y: 1300 },
@@ -217,6 +175,7 @@ test("discard removes question ink without changing the document", async ({ page
 test("streams an add-only response, accepts it, and undoes only the response", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const { createWorldStroke } = await import("/test/browser/browser-test-utils.js");
     const canvas = document.createElement("canvas");
     canvas.style.width = "600px";
     canvas.style.height = "500px";
@@ -250,23 +209,7 @@ test("streams an add-only response, accepts it, and undoes only the response", a
       },
     });
     const transform = renderer.getTransform();
-    const rect = canvas.getBoundingClientRect();
-    const dispatch = (type, point, pointerId) => {
-      const screen = worldToScreen(point, transform);
-      canvas.dispatchEvent(new PointerEvent(type, {
-        bubbles: true,
-        pointerId,
-        pointerType: "mouse",
-        button: 0,
-        clientX: rect.left + screen.x,
-        clientY: rect.top + screen.y,
-      }));
-    };
-    const stroke = (points, pointerId) => {
-      dispatch("pointerdown", points[0], pointerId);
-      for (const point of points.slice(1)) dispatch("pointermove", point, pointerId);
-      dispatch("pointerup", points.at(-1), pointerId);
-    };
+    const stroke = createWorldStroke({ canvas, transform, worldToScreen });
     stroke([
       { x: 1400, y: 1400 }, { x: 2400, y: 1400 },
       { x: 2400, y: 1800 }, { x: 1400, y: 1800 }, { x: 1400, y: 1400 },
@@ -315,4 +258,109 @@ test("streams an add-only response, accepts it, and undoes only the response", a
   expect(result.reloaded.nodes.at(-1)).toEqual(result.response);
   expect(result.undoneTypes).toEqual(["text"]);
   expect(result.undoneTexts).toEqual(["What is two plus two?"]);
+});
+
+test("previews mixed edits, stops late output, and accepts one atomic history entry", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { CanvasTextRenderer, EditorController, worldToScreen } = await import("/dist/src/index.js");
+    const { createWorldStroke } = await import("/test/browser/browser-test-utils.js");
+    const original = {
+      version: 1,
+      page: { width: 4096, height: 4096 },
+      nodes: [
+        { id: "title", type: "text", x: 1100, y: 1100, text: "Before" },
+        { id: "ink", type: "stroke", x: 1300, y: 1400, points: [{ x: 0, y: 0 }, { x: 80, y: 80 }], width: 18, color: "black" },
+      ],
+    };
+    const controller = new EditorController(original);
+    const canvas = document.createElement("canvas");
+    canvas.style.width = "600px";
+    canvas.style.height = "500px";
+    document.body.append(canvas);
+    let activeResponder;
+    let stopNotified = false;
+    let resolveStreaming;
+    const streaming = new Promise((resolve) => { resolveStreaming = resolve; });
+    const renderer = new CanvasTextRenderer({
+      canvas,
+      controller,
+      initialTool: "agent",
+      agentInactivityMs: 10,
+      onAgentRunStateChange: (state) => {
+        if (state === "streaming") resolveStreaming();
+      },
+      onAgentCapture: async (capture, responder) => {
+        activeResponder = responder;
+        let release;
+        const stopped = new Promise((resolve) => { release = resolve; });
+        responder.onStopRequested(() => {
+          stopNotified = true;
+          release();
+        });
+        responder.applyOperations([
+          { version: 1, operationId: "edit", sequence: 1, type: "update", nodeId: "title", changes: { text: "Previewed" } },
+          { version: 1, operationId: "move", sequence: 2, type: "transform", nodeId: "title", x: 1500, scale: 1.25 },
+          { version: 1, operationId: "delete", sequence: 3, type: "remove", nodeId: "ink" },
+          { version: 1, operationId: "add", sequence: 4, type: "add", node: { id: "answer", type: "text", x: 1500, y: 1700, text: "New" } },
+        ]);
+        await stopped;
+      },
+    });
+    const transform = renderer.getTransform();
+    const stroke = createWorldStroke({ canvas, transform, worldToScreen });
+    stroke([
+      { x: 900, y: 900 }, { x: 1900, y: 900 }, { x: 1900, y: 1900 },
+      { x: 900, y: 1900 }, { x: 900, y: 900 },
+    ], 81);
+    stroke([{ x: 1200, y: 1000 }, { x: 1250, y: 1050 }], 82);
+
+    await streaming;
+    const committedWhileStreaming = controller.toJSON();
+    const previewBeforeStop = renderer.getAgentPreviewSnapshot();
+    const stopped = renderer.stopAgentResponse();
+    activeResponder.applyOperations([
+      { version: 1, operationId: "late", sequence: 5, type: "add", node: { id: "late", type: "text", x: 10, y: 10, text: "Too late" } },
+    ]);
+    const previewAfterStop = renderer.getAgentPreviewSnapshot();
+    const accepted = renderer.acceptAgentResponse();
+    const acceptedDocument = controller.toJSON();
+    controller.undo();
+    const undone = controller.toJSON();
+    controller.redo();
+    const redone = controller.toJSON();
+    renderer.destroy();
+    controller.destroy();
+    canvas.remove();
+    return {
+      committedWhileStreaming,
+      previewBeforeStop,
+      previewAfterStop,
+      stopped,
+      stopNotified,
+      accepted,
+      acceptedDocument,
+      undone,
+      redone,
+    };
+  });
+
+  expect(result.committedWhileStreaming).toEqual({
+    version: 1,
+    page: { width: 4096, height: 4096 },
+    nodes: expect.arrayContaining([
+      expect.objectContaining({ id: "title", text: "Before" }),
+      expect.objectContaining({ id: "ink" }),
+    ]),
+  });
+  expect(result.previewBeforeStop.nodes.map(({ id }) => id)).toEqual(["title", "answer"]);
+  expect(result.previewBeforeStop.nodes[0]).toMatchObject({ text: "Previewed", x: 1500, scale: 1.25 });
+  expect(result.previewAfterStop).toEqual(result.previewBeforeStop);
+  expect(result.previewAfterStop.nodes.some(({ id }) => id === "late")).toBe(false);
+  expect(result.stopped).toBe(true);
+  expect(result.stopNotified).toBe(true);
+  expect(result.accepted).toBe(true);
+  expect(result.acceptedDocument).toEqual(result.previewBeforeStop);
+  expect(result.undone.nodes.map(({ id }) => id)).toEqual(["title", "ink"]);
+  expect(result.undone.nodes[0].text).toBe("Before");
+  expect(result.redone).toEqual(result.acceptedDocument);
 });

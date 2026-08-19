@@ -37,6 +37,8 @@ export class CanvasEditorView {
       onToolChange: (tool) => this.updateToolState(tool),
       onAgentCapture: (capture, responder) => this.respondToAgentCapture(capture, responder),
       onAgentRunStateChange: (state) => this.setAgentRunState(state),
+      onAgentPatchAccepted: (document, runId) =>
+        this.agentConnectionView?.notifyCanvasChanged(document, runId),
     });
     this.agentConnectionView = new AgentConnectionView({
       root: document,

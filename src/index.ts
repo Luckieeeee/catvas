@@ -28,3 +28,4 @@ export * from "./objects/text/text-input-controller.js";
 export * from "./canvas/canvas-renderer.js";
 export * from "./agent/agent-capture.js";
 export * from "./agent/agent-capture-controller.js";
+export * from "./agent/canvas-operation.js";

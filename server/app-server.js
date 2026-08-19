@@ -81,6 +81,14 @@ const apiRoutes = [
   },
   {
     method: "POST",
+    path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/events\/batch$/,
+    handle: async ({ params, readBody, token }) => {
+      const { messages } = await readBody();
+      return [201, agentSessions.publishBatch(params.sessionId, token, messages)];
+    },
+  },
+  {
+    method: "POST",
     path: /^\/api\/v1\/agent-sessions\/(?<sessionId>[^/]+)\/events$/,
     handle: async ({ params, readBody, token }) => [
       201,

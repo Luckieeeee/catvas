@@ -29,6 +29,7 @@ import {
   type AgentCaptureImage,
   type AgentRunState,
 } from "./agent-capture.js";
+import { AgentPreviewPatch } from "./canvas-operation.js";
 
 interface AgentCaptureControllerOptions {
   readonly getTransform: () => CanvasTransform;
@@ -43,6 +44,10 @@ interface AgentCaptureControllerOptions {
     responder: AgentCaptureResponder,
   ) => void | Promise<void>;
   readonly onRunStateChange?: (state: AgentRunState) => void;
+  readonly onPatchAccepted?: (
+    snapshot: Readonly<CanvasTextDocument>,
+    runId: string,
+  ) => void | Promise<void>;
 }
 
 interface ActiveGesture {
@@ -56,12 +61,16 @@ const RESPONSE_FONT_SIZE = 48;
 const RESPONSE_MAX_WIDTH = 760;
 
 interface ReviewPresentation {
+  readonly runId: string;
   readonly polygon: readonly Point[];
   readonly annotations: readonly AgentAnnotationVector[];
   readonly annotationBounds: SelectionBounds;
   readonly responseAnchor: Point;
   previewText: string;
   previewNode: TextNode | undefined;
+  previewPatch: AgentPreviewPatch;
+  stopped: boolean;
+  stopHandler: (() => void | Promise<void>) | undefined;
   error: string | undefined;
 }
 
@@ -91,15 +100,30 @@ export class AgentCaptureController {
     return this.runState;
   }
 
+  getPreviewSnapshot(): Readonly<CanvasTextDocument> | undefined {
+    const patch = this.presentation?.previewPatch;
+    return patch?.hasChanges() ? patch.getSnapshot() : undefined;
+  }
+
   acceptResponse(): boolean {
-    if (this.runState !== "review" || this.presentation?.previewNode === undefined) return false;
+    if (
+      this.runState !== "review" ||
+      this.presentation === undefined ||
+      !hasReviewChanges(this.presentation)
+    ) return false;
     this.accept();
     return true;
   }
 
   discardResponse(): boolean {
-    if (this.runState !== "review" && this.runState !== "failed") return false;
+    if (!isReviewState(this.runState)) return false;
     this.discard();
+    return true;
+  }
+
+  stopResponse(): boolean {
+    if (!isRespondingState(this.runState)) return false;
+    this.stopRun();
     return true;
   }
 
@@ -108,7 +132,10 @@ export class AgentCaptureController {
   }
 
   begin(point: Point, pointerId: number): boolean {
-    if (this.runState === "review" || this.runState === "failed") {
+    if (
+      isRespondingState(this.runState) ||
+      isReviewState(this.runState)
+    ) {
       if (this.hitReviewAction(point)) return true;
       return false;
     }
@@ -122,7 +149,6 @@ export class AgentCaptureController {
     }
     this.active = { pointerId, kind, points: [{ ...point }] };
     this.setRunState("capturing");
-    this.options.render();
     return true;
   }
 
@@ -181,7 +207,6 @@ export class AgentCaptureController {
     this.clearDraft();
     this.presentation = undefined;
     this.setRunState("idle");
-    this.options.render();
     return true;
   }
 
@@ -204,34 +229,22 @@ export class AgentCaptureController {
         dashOffset: this.dashOffset,
       });
     }
-    for (const annotation of this.annotations) {
-      drawVector(context, annotation.points, viewportScale, {
-        color: AGENT_INK_COLOR,
-        width: 4,
-      });
-    }
+    drawAnnotations(context, this.annotations, viewportScale);
     if (this.active?.kind === "annotation") {
       drawVector(context, this.active.points, viewportScale, { color: AGENT_INK_COLOR, width: 4 });
     }
     const presentation = this.presentation;
     if (presentation !== undefined) {
-      for (const annotation of presentation.annotations) {
-        drawVector(context, annotation.points, viewportScale, {
-          color: AGENT_INK_COLOR,
-          width: 4,
-        });
-      }
+      drawAnnotations(context, presentation.annotations, viewportScale);
       if (presentation.previewNode !== undefined) {
         drawPreview(context, presentation.previewNode, viewportScale);
       }
       if (this.runState === "thinking") {
         drawThinkingIndicator(context, presentation.responseAnchor, viewportScale);
-      } else if (this.runState === "review") {
-        drawReviewActions(context, this.reviewActions(), viewportScale, false);
       } else if (this.runState === "failed") {
         drawFailure(context, presentation, viewportScale);
-        drawReviewActions(context, this.reviewActions(), viewportScale, true);
       }
+      drawReviewActions(context, this.reviewActions(), viewportScale);
     }
   }
 
@@ -257,6 +270,7 @@ export class AgentCaptureController {
     const bounds = this.lassoBounds;
     if (polygon === undefined || bounds === undefined || this.annotations.length === 0) return;
     const generation = ++this.generation;
+    const runId = createRunId();
     const snapshot = this.options.getSnapshot();
     const annotations = this.annotations.map((annotation) => ({
       points: annotation.points.map((point) => ({ ...point })),
@@ -277,6 +291,8 @@ export class AgentCaptureController {
     );
     if (generation !== this.generation) return;
     const capture: AgentCapture = {
+      runId,
+      canvasSnapshot: snapshot,
       lasso: {
         polygon: polygon.map((point) => ({ ...point })),
         bounds: { ...bounds },
@@ -289,58 +305,99 @@ export class AgentCaptureController {
       croppedPng,
     };
     this.presentation = {
+      runId,
       polygon: polygon.map((point) => ({ ...point })),
       annotations,
       annotationBounds: { ...annotationBounds },
       responseAnchor: anchor,
       previewText: "",
       previewNode: undefined,
+      previewPatch: new AgentPreviewPatch(snapshot, runId),
+      stopped: false,
+      stopHandler: undefined,
       error: undefined,
     };
     this.clearDraft();
     this.setRunState("thinking");
     this.startAnimation();
-    this.options.render();
     let completed = false;
+    const withCurrentPresentation = (
+      action: (presentation: ReviewPresentation) => void,
+    ): void => {
+      const current = this.presentation;
+      if (generation !== this.generation || completed || current === undefined || current.stopped) {
+        return;
+      }
+      action(current);
+    };
+    const finishResponse = (state: "review" | "failed"): void => {
+      completed = true;
+      this.stopAnimation();
+      this.setRunState(state);
+    };
     const responder: AgentCaptureResponder = {
       appendText: (delta) => {
-        if (generation !== this.generation || completed || typeof delta !== "string" || delta.length === 0) return;
-        const current = this.presentation;
-        if (current === undefined) return;
-        current.previewText += delta;
-        this.updatePreview();
-        this.setRunState("streaming");
+        if (typeof delta !== "string" || delta.length === 0) return;
+        withCurrentPresentation((current) => {
+          current.previewText += delta;
+          this.updatePreview();
+          this.setRunState("streaming");
+        });
+      },
+      applyOperations: (message) => {
+        withCurrentPresentation((current) => {
+          if (Array.isArray(message)) current.previewPatch.applyOperations(message);
+          else current.previewPatch.applyMessage(message);
+          this.setRunState("streaming");
+        });
       },
       complete: (text) => {
-        if (generation !== this.generation || completed) return;
-        completed = true;
-        const current = this.presentation;
-        if (current === undefined) return;
-        if (text !== undefined) current.previewText = text;
-        if (current.previewText.trim().length === 0) {
-          responder.fail("The agent returned an empty response.");
-          return;
-        }
-        this.updatePreview();
-        this.setRunState("review");
-        this.stopAnimation();
+        withCurrentPresentation((current) => {
+          if (text !== undefined) current.previewText = text;
+          if (current.previewText.trim().length === 0) {
+            responder.fail("The agent returned an empty response.");
+            return;
+          }
+          this.updatePreview();
+          finishResponse("review");
+        });
+      },
+      completeOperations: () => {
+        withCurrentPresentation((current) => {
+          if (!current.previewPatch.hasChanges()) {
+            current.error = "The agent returned no canvas changes.";
+            finishResponse("failed");
+          } else {
+            finishResponse("review");
+          }
+        });
       },
       fail: (message = "The agent could not answer this request.") => {
-        if (generation !== this.generation) return;
-        completed = true;
-        const current = this.presentation;
-        if (current === undefined) return;
-        current.error = message;
-        this.setRunState("failed");
-        this.stopAnimation();
+        withCurrentPresentation((current) => {
+          current.error = message;
+          finishResponse("failed");
+        });
+      },
+      cancelled: (message = "The agent stopped this run.") => {
+        withCurrentPresentation(() => {
+          completed = true;
+          this.stopRun(false, message);
+        });
+      },
+      onStopRequested: (handler) => {
+        if (typeof handler !== "function") return;
+        withCurrentPresentation((current) => {
+          current.stopHandler = handler;
+        });
       },
     };
     try {
       await this.options.onCapture?.(capture, responder);
-      if (generation === this.generation && !completed) {
-        if (this.presentation?.previewText) responder.complete();
+      withCurrentPresentation((current) => {
+        if (current.previewPatch.hasChanges()) responder.completeOperations();
+        else if (current.previewText) responder.complete();
         else this.finishRun();
-      }
+      });
     } catch (error) {
       responder.fail(error instanceof Error ? error.message : undefined);
     }
@@ -370,13 +427,13 @@ export class AgentCaptureController {
       snapshot.page.height,
     );
     presentation.previewNode = { ...draft, x: placement.x, y: placement.y };
-    this.options.render();
   }
 
   private hitReviewAction(point: Point): boolean {
     for (const action of this.reviewActions()) {
       if (!isPointInSelectionBounds(point, action.bounds)) continue;
       if (action.kind === "accept") this.accept();
+      else if (action.kind === "stop") this.stopRun();
       else this.discard();
       return true;
     }
@@ -391,13 +448,21 @@ export class AgentCaptureController {
     const previewBox = preview === undefined
       ? undefined
       : textObject.measureBox(preview, scale);
-    const top = (previewBox?.bottom ?? presentation.responseAnchor.y) + 12 / scale;
+    const top = (previewBox?.bottom ?? presentation.responseAnchor.y) +
+      (this.runState === "thinking" ? 44 / scale : 12 / scale);
     const left = previewBox?.left ?? presentation.responseAnchor.x;
     const height = 34 / scale;
     const gap = 8 / scale;
     const discardWidth = 78 / scale;
     const actions: ReviewAction[] = [];
-    if (this.runState === "review") {
+    if (isRespondingState(this.runState)) {
+      const stopWidth = 58 / scale;
+      actions.push({
+        kind: "stop",
+        label: "Stop",
+        bounds: { left, top, right: left + stopWidth, bottom: top + height },
+      });
+    } else if (this.runState === "review") {
       const acceptWidth = 72 / scale;
       actions.push({
         kind: "accept",
@@ -425,21 +490,46 @@ export class AgentCaptureController {
   }
 
   private accept(): void {
-    const preview = this.presentation?.previewNode;
-    if (preview === undefined || this.runState !== "review") return;
-    this.options.controller.execute(new AddTextCommand({
-      x: preview.x,
-      y: preview.y,
-      text: preview.text,
-      fontFamily: "handwritten",
-      fontSize: RESPONSE_FONT_SIZE,
-      maxWidth: RESPONSE_MAX_WIDTH,
-    }));
+    const presentation = this.presentation;
+    if (presentation === undefined || this.runState !== "review") return;
+    if (presentation.previewPatch.hasChanges()) {
+      this.options.controller.execute(presentation.previewPatch.createCommand());
+    } else {
+      const preview = presentation.previewNode;
+      if (preview === undefined) return;
+      this.options.controller.execute(new AddTextCommand({
+        x: preview.x,
+        y: preview.y,
+        text: preview.text,
+        fontFamily: "handwritten",
+        fontSize: RESPONSE_FONT_SIZE,
+        maxWidth: RESPONSE_MAX_WIDTH,
+      }));
+    }
+    const acceptedSnapshot = this.options.controller.getSnapshot();
+    const onPatchAccepted = this.options.onPatchAccepted;
     this.finishRun();
+    if (onPatchAccepted !== undefined) {
+      runInBackground(() => onPatchAccepted(acceptedSnapshot, presentation.runId));
+    }
+  }
+
+  private stopRun(notifyAgent = true, message = "Stopped. Review the received changes."): void {
+    const presentation = this.presentation;
+    if (presentation === undefined || presentation.stopped) return;
+    presentation.stopped = true;
+    presentation.error = message;
+    this.stopAnimation();
+    this.setRunState(hasReviewChanges(presentation)
+      ? "review"
+      : "failed");
+    if (notifyAgent && presentation.stopHandler !== undefined) {
+      runInBackground(presentation.stopHandler);
+    }
   }
 
   private discard(): void {
-    if (this.runState !== "review" && this.runState !== "failed") return;
+    if (!isReviewState(this.runState)) return;
     this.finishRun();
   }
 
@@ -448,20 +538,20 @@ export class AgentCaptureController {
     this.presentation = undefined;
     this.stopAnimation();
     this.setRunState("idle");
-    this.options.render();
   }
 
   private setRunState(state: AgentRunState): void {
-    if (state === this.runState) return;
-    this.runState = state;
-    this.options.onRunStateChange?.(state);
+    if (state !== this.runState) {
+      this.runState = state;
+      this.options.onRunStateChange?.(state);
+    }
     this.options.render();
   }
 
   private startAnimation(): void {
     if (this.animationFrame !== undefined) return;
     const tick = () => {
-      if (this.runState !== "thinking" && this.runState !== "streaming") {
+      if (!isRespondingState(this.runState)) {
         this.animationFrame = undefined;
         return;
       }
@@ -543,6 +633,16 @@ function drawVector(
   context.restore();
 }
 
+function drawAnnotations(
+  context: CanvasRenderingContext2D,
+  annotations: readonly AgentAnnotationVector[],
+  scale: number,
+): void {
+  for (const annotation of annotations) {
+    drawVector(context, annotation.points, scale, { color: AGENT_INK_COLOR, width: 4 });
+  }
+}
+
 function drawThinkingIndicator(context: CanvasRenderingContext2D, anchor: Point, scale: number): void {
   const width = 132 / scale;
   const height = 32 / scale;
@@ -559,7 +659,7 @@ function drawThinkingIndicator(context: CanvasRenderingContext2D, anchor: Point,
 }
 
 interface ReviewAction {
-  readonly kind: "accept" | "discard";
+  readonly kind: "accept" | "discard" | "stop";
   readonly label: string;
   readonly bounds: SelectionBounds;
 }
@@ -583,7 +683,6 @@ function drawReviewActions(
   context: CanvasRenderingContext2D,
   actions: readonly ReviewAction[],
   scale: number,
-  failed: boolean,
 ): void {
   context.save();
   context.font = `600 ${13 / scale}px sans-serif`;
@@ -591,14 +690,14 @@ function drawReviewActions(
   context.textBaseline = "middle";
   for (const action of actions) {
     const { left, top, right, bottom } = action.bounds;
-    context.fillStyle = action.kind === "accept" && !failed ? "#5b4ff5" : "#fffefa";
-    context.strokeStyle = action.kind === "accept" && !failed ? "#5b4ff5" : "#9ca3af";
+    context.fillStyle = action.kind === "accept" ? "#5b4ff5" : "#fffefa";
+    context.strokeStyle = action.kind === "accept" ? "#5b4ff5" : "#9ca3af";
     context.lineWidth = 1 / scale;
     context.beginPath();
     context.roundRect(left, top, right - left, bottom - top, 17 / scale);
     context.fill();
     context.stroke();
-    context.fillStyle = action.kind === "accept" && !failed ? "#ffffff" : "#24231f";
+    context.fillStyle = action.kind === "accept" ? "#ffffff" : "#24231f";
     context.fillText(action.label, (left + right) / 2, (top + bottom) / 2);
   }
   context.restore();
@@ -619,4 +718,29 @@ function drawFailure(
   context.textBaseline = "top";
   context.fillText(presentation.error ?? "The agent could not answer this request.", anchor.x, anchor.y);
   context.restore();
+}
+
+function createRunId(): string {
+  return globalThis.crypto?.randomUUID?.() ??
+    `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function hasReviewChanges(presentation: ReviewPresentation): boolean {
+  return presentation.previewPatch.hasChanges() || presentation.previewNode !== undefined;
+}
+
+function isRespondingState(state: AgentRunState): boolean {
+  return state === "thinking" || state === "streaming";
+}
+
+function isReviewState(state: AgentRunState): boolean {
+  return state === "review" || state === "failed";
+}
+
+function runInBackground(task: () => void | Promise<void>): void {
+  try {
+    void Promise.resolve(task()).catch(() => undefined);
+  } catch {
+    // The local action has already completed; background notification is best-effort.
+  }
 }

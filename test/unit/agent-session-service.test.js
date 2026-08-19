@@ -50,6 +50,12 @@ test("requires owner approval and keeps credentials out of the bootstrap prompt"
     created.bootstrapPrompt,
     /Only when payload\.image is present, fetch payload\.image\.url exactly once.*do not probe it without authentication/,
   );
+  assert.match(created.bootstrapPrompt, /persistent connection that supports multiple requests/i);
+  assert.match(created.bootstrapPrompt, /Completing a run does not complete the session/i);
+  assert.match(created.bootstrapPrompt, /immediately resume long-polling from the latest cursor/i);
+  assert.match(created.bootstrapPrompt, /canvas\.changed.*not an instruction to disconnect/i);
+  assert.match(created.bootstrapPrompt, /Do not POST .*\/disconnect after finishing a request/i);
+  assert.match(created.bootstrapPrompt, /only when the canvas owner explicitly asks to end the agent session/i);
   assert.throws(
     () => service.createSession({ canvasId: "canvas-1", baseUrl: "http://localhost:4173" }),
     (error) => error instanceof AgentSessionError && error.code === "canvas_session_exists",
@@ -124,6 +130,45 @@ test("exchanges ordered events and wakes long polls", async (t) => {
     "canvas.snapshot",
     "agent.result",
   ]);
+});
+
+test("publishes lifecycle events as one ordered batch", async (t) => {
+  const { service } = createHarness();
+  t.after(() => service.close());
+  const { created, claimed } = await createAndClaim(service);
+  const waiting = service.getEvents(created.session.id, claimed.agentToken, {
+    cursor: 1,
+    waitMs: 1_000,
+  });
+  const published = service.publishBatch(created.session.id, created.ownerToken, [
+    { type: "canvas.snapshot", payload: { version: 1, runId: "run-1" } },
+    { type: "run.started", payload: { version: 1, runId: "run-1" } },
+  ]);
+  const received = await waiting;
+  assert.deepEqual(received.events.map(({ type }) => type), ["canvas.snapshot", "run.started"]);
+  assert.equal(published.cursor, received.cursor);
+});
+
+test("rejects event batches without retaining partial cancellation state", async (t) => {
+  const { service } = createHarness();
+  t.after(() => service.close());
+  const { created, claimed } = await createAndClaim(service);
+  assert.throws(
+    () => service.publishBatch(created.session.id, claimed.agentToken, [
+      { type: "run.cancelled", payload: { version: 1, runId: "run-atomic" } },
+      { type: "run.operations", payload: { version: 1, runId: "run-atomic", operations: [] } },
+    ]),
+    (error) => error.code === "run_cancelled",
+  );
+  const received = await service.getEvents(created.session.id, created.ownerToken, {
+    cursor: 1,
+    waitMs: 0,
+  });
+  assert.deepEqual(received.events, []);
+  assert.doesNotThrow(() => service.publish(created.session.id, claimed.agentToken, {
+    type: "run.operations",
+    payload: { version: 1, runId: "run-atomic", operations: [] },
+  }));
 });
 
 test("aborts pending event polls without ending the session", async (t) => {
@@ -242,5 +287,22 @@ test("capture images require session authentication and are cleared on terminati
   assert.throws(
     () => service.getCapture(created.session.id, "capture-1", created.ownerToken),
     (error) => error.code === "session_disconnected",
+  );
+});
+
+test("owner cancellation rejects later streamed operations for the run", async (t) => {
+  const { service } = createHarness();
+  t.after(() => service.close());
+  const { created, claimed } = await createAndClaim(service);
+  service.publish(created.session.id, created.ownerToken, {
+    type: "run.cancelled",
+    payload: { version: 1, runId: "run-stop" },
+  });
+  assert.throws(
+    () => service.publish(created.session.id, claimed.agentToken, {
+      type: "run.operations",
+      payload: { version: 1, runId: "run-stop", operations: [] },
+    }),
+    (error) => error.code === "run_cancelled",
   );
 });
