@@ -151,7 +151,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Canvas app: http://127.0.0.1:${port}/demo/`);
+  console.log(`Catvas app: http://127.0.0.1:${port}/demo/`);
   console.log(`Database: ${databasePath}`);
 });
 
@@ -330,6 +330,7 @@ function contentType(filePath) {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
     ".woff2": "font/woff2",
   })[extname(filePath)] ?? "application/octet-stream";

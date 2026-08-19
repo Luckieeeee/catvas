@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1304" height="1300" viewBox="0 0 1304 1300"
+     role="img" aria-labelledby="catvas-mark-title">
+  <title id="catvas-mark-title">Catvas</title>
+
+  <defs>
+    <clipPath id="catvas-mark-clip">
+      <rect x="6" y="6" width="1286" height="1284" rx="255" ry="255"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#catvas-mark-clip)">
+    <rect x="6" y="6" width="1286" height="1284" rx="255" ry="255" fill="#aaa296"/>
+
+    <path fill="#201c1b" d="
+      M 240 596
+      C 248 562, 263 523, 276 479
+      C 292 426, 326 392, 378 391
+      C 429 389, 469 425, 511 484
+      C 565 463, 628 459, 700 490
+      C 730 464, 758 436, 783 413
+      C 802 396, 820 389, 844 389
+      C 907 388, 940 439, 969 532
+      C 1016 583, 1067 623, 1123 650
+      C 1170 673, 1228 683, 1292 692
+      L 1292 1040
+      C 1292 1178, 1180 1290, 1042 1290
+      L 240 1290
+      C 226 1228, 225 1116, 225 1020
+      C 225 925, 215 850, 219 770
+      C 222 700, 234 631, 240 596
+      Z"/>
+
+    <circle cx="562" cy="915" r="118" fill="#fff"/>
+    <circle cx="841" cy="883" r="118" fill="#fff"/>
+    <circle cx="541" cy="894" r="54" fill="#201c1b"/>
+    <circle cx="819" cy="862" r="54" fill="#201c1b"/>
+  </g>
+</svg>

@@ -398,15 +398,15 @@ body[data-view="editor"] {
 }
 
 .brand-mark {
-  display: grid;
+  display: block;
   width: 34px;
   height: 34px;
   flex: 0 0 auto;
-  place-items: center;
   border-radius: 9px;
-  background: var(--surface-selected);
-  color: var(--text-on-selected);
-  font: 700 16px/1 Georgia, serif;
+  /* The mark carries its own rounded background; the radius above only keeps
+     the corners tight against the chrome at small sizes. */
+  object-fit: contain;
+  user-select: none;
 }
 
 .canvas-title {
