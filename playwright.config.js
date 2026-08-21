@@ -11,7 +11,7 @@ export default defineConfig({
   },
   webServer: {
     command: "PORT=4174 CANVAS_DB_PATH=:memory: npm run app",
-    url: "http://127.0.0.1:4174/demo/",
+    url: "http://127.0.0.1:4174/canvas/",
     reuseExistingServer: false,
   },
 });

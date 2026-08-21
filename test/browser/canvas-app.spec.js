@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/demo/");
+  await page.goto("/canvas/");
   await expect(page.getByRole("heading", { name: "Your canvases" })).toBeVisible();
   await page.getByRole("button", { name: "Create canvas" }).click();
   await expect(page.getByRole("textbox", { name: "Canvas title" })).toHaveValue("Untitled");
+  await expect(page).toHaveURL(/\/canvas\/[0-9a-f-]+$/u);
 });
 
 async function createLabel(page, text) {
@@ -34,6 +35,7 @@ test("saves new versions and reopens the latest snapshot from the library", asyn
 
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.locator("#save-status")).toContainText("Version 1 · Saved");
+  const savedUrl = page.url();
 
   await canvas.dblclick({ position: { x: box.width / 2 + 2, y: box.height / 2 + 2 } });
   const editInput = page.getByRole("textbox", { name: "Edit canvas label" });
@@ -50,9 +52,24 @@ test("saves new versions and reopens the latest snapshot from the library", asyn
   await expect(savedCard.locator("canvas")).toHaveCount(1);
   await expect(savedCard).toContainText("Version 2");
   await savedCard.click();
+  await expect(page).toHaveURL(savedUrl);
   await canvas.dblclick({ position: { x: box.width / 2 + 2, y: box.height / 2 + 2 } });
   await expect(editInput).toHaveValue("Second version");
   await editInput.press("Escape");
+});
+
+test("opens a saved canvas directly from its canvas-specific URL", async ({ page }) => {
+  const title = `Direct URL canvas ${Date.now()}`;
+  await page.getByRole("textbox", { name: "Canvas title" }).fill(title);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const canvasUrl = page.url();
+
+  await page.goto("/canvas/");
+  await expect(page.getByRole("heading", { name: "Your canvases" })).toBeVisible();
+  await page.goto(canvasUrl);
+
+  await expect(page.getByRole("textbox", { name: "Canvas title" })).toHaveValue(title);
+  await expect(page).toHaveURL(canvasUrl);
 });
 
 test("keeps the title editable and falls back to Untitled when cleared", async ({ page }) => {

@@ -27,7 +27,7 @@ export class AgentConnectionView {
     this.rejectButton = root.querySelector("#reject-agent");
     this.disconnectButton = root.querySelector("#disconnect-agent");
 
-    this.connectionCanvasId = createCanvasConnectionId();
+    this.connectionCanvasId = undefined;
     this.contextVersion = 0;
     this.connection = undefined;
     this.pollTimer = undefined;
@@ -55,7 +55,7 @@ export class AgentConnectionView {
     this.captureAbort = undefined;
   }
 
-  beginCanvasContext(canvasId = createCanvasConnectionId()) {
+  beginCanvasContext(canvasId) {
     this.contextVersion += 1;
     this.abortCapture();
     this.connectionCanvasId = canvasId;
@@ -310,8 +310,4 @@ export class AgentConnectionView {
   trackRevocation(revocation) {
     this.revocation = Promise.all([this.revocation, revocation]).then(() => undefined);
   }
-}
-
-function createCanvasConnectionId() {
-  return `open-${crypto.randomUUID()}`;
 }

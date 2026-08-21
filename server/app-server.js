@@ -146,7 +146,7 @@ const apiRoutes = [
         expectedVersion: body.expectedVersion,
         document: body.document,
       });
-      return [body.id ? 200 : 201, { canvas }];
+      return [body.expectedVersion === undefined ? 201 : 200, { canvas }];
     },
   },
   {
@@ -190,7 +190,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`Catvas app: http://127.0.0.1:${port}/demo/`);
+  console.log(`Catvas app: http://127.0.0.1:${port}/canvas/`);
   console.log(`Database: ${databasePath}`);
   console.log(inkRecognition.configured
     ? "MyScript recognition: enabled"
@@ -271,7 +271,12 @@ function serveFile(request, response, pathname) {
     sendJson(response, 405, { error: "Method not allowed" });
     return;
   }
-  const route = pathname === "/" ? "/demo/" : pathname;
+  if (pathname === "/" || pathname === "/demo" || pathname === "/demo/") {
+    response.writeHead(302, { Location: "/canvas/" });
+    response.end();
+    return;
+  }
+  const route = publicRoute(pathname);
   let filePath = resolve(projectRoot, `.${route}`);
   if (!isPublicPath(filePath)) {
     sendJson(response, 403, { error: "Forbidden" });
@@ -294,6 +299,18 @@ function serveFile(request, response, pathname) {
     return;
   }
   createReadStream(filePath).pipe(response);
+}
+
+function publicRoute(pathname) {
+  if (pathname === "/canvas" || pathname === "/canvas/" || /^\/canvas\/[^/]+\/?$/.test(pathname)) {
+    return "/demo/index.html";
+  }
+  if (pathname.startsWith("/canvas/assets/") ||
+    pathname.startsWith("/canvas/scripts/") ||
+    pathname.startsWith("/canvas/styles/")) {
+    return `/demo${pathname.slice("/canvas".length)}`;
+  }
+  return pathname;
 }
 
 function isPublicPath(filePath) {

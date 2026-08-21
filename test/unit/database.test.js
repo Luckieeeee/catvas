@@ -71,3 +71,17 @@ test("stale saves are rejected instead of overwriting a newer version", (t) => {
   );
   assert.equal(store.listVersions("canvas-1").length, 1);
 });
+
+test("an explicit canvas ID is preserved for URLs, agents, and persistence", (t) => {
+  const store = new CanvasStore(":memory:");
+  t.after(() => store.close());
+
+  const canvas = store.saveCanvas({
+    id: "canvas-from-url",
+    title: "Shared identity",
+    document: documentWithText("Same canvas"),
+  });
+
+  assert.equal(canvas.id, "canvas-from-url");
+  assert.equal(store.getCanvas("canvas-from-url").canvas.id, "canvas-from-url");
+});

@@ -107,14 +107,13 @@ export class CanvasStore {
 
     this.database.exec("BEGIN IMMEDIATE");
     try {
-      let canvasId = id;
+      const canvasId = id || this.createId();
       let nextVersion;
-      if (canvasId === undefined || canvasId === null || canvasId === "") {
-        canvasId = this.createId();
+      const current = this.getCanvasStatement.get(canvasId);
+      if (current === undefined && expectedVersion === undefined) {
         nextVersion = 1;
         this.insertCanvasStatement.run(canvasId, cleanTitle, now, now);
       } else {
-        const current = this.getCanvasStatement.get(canvasId);
         if (current === undefined) {
           throw new CanvasNotFoundError(canvasId);
         }

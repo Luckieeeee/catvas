@@ -81,7 +81,7 @@ export class CanvasEditorView {
 
     await this.runOperation("Saving…", async () => {
       const { canvas } = await this.api.saveCanvas({
-        id: this.currentCanvas?.id,
+        id: this.canvasId,
         title,
         expectedVersion: this.currentCanvas?.currentVersion,
         document: this.editor.toJSON(),
@@ -92,13 +92,19 @@ export class CanvasEditorView {
 
   async openCanvas(result) {
     this.renderer.abandonAgentRun();
+    this.canvasId = result.canvas.id;
     this.agentConnectionView.beginCanvasContext(result.canvas.id);
     this.applySavedCanvas(result);
     this.updateStatus();
   }
 
-  startNew() {
-    return this.discardChanges("Discard your unsaved changes and start a new canvas?");
+  startNew(canvasId) {
+    if (this.hasUnsavedChanges() &&
+      !window.confirm("Discard your unsaved changes and start a new canvas?")) {
+      return false;
+    }
+    this.reset(canvasId);
+    return true;
   }
 
   async prepareToLeave() {
@@ -119,9 +125,10 @@ export class CanvasEditorView {
     return true;
   }
 
-  reset() {
+  reset(canvasId) {
     this.renderer.abandonAgentRun();
-    this.agentConnectionView.beginCanvasContext();
+    this.canvasId = canvasId;
+    this.agentConnectionView.beginCanvasContext(canvasId);
     this.editor.loadJSON(createDocument());
     this.currentCanvas = undefined;
     this.savedDocumentJson = undefined;
@@ -136,6 +143,7 @@ export class CanvasEditorView {
   }
 
   captureSavedState(canvas) {
+    this.canvasId = canvas.id;
     this.currentCanvas = canvas;
     this.savedDocumentJson = this.documentJson();
     this.savedTitle = canvas.title;

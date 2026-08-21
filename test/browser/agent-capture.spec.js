@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/demo/");
+  await page.goto("/canvas/");
 });
 
 test("agent lasso captures full semantics, question ink, and a bounded clean PNG", async ({ page }) => {

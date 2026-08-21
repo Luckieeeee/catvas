@@ -1,12 +1,16 @@
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/demo/");
+  await page.goto("/canvas/");
   await page.getByRole("button", { name: "Create canvas" }).click();
 });
 
 async function createPrompt(page) {
+  const canvasId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean).at(-1));
+  const sessionRequest = page.waitForRequest((request) =>
+    request.method() === "POST" && request.url().endsWith("/api/v1/agent-sessions"));
   await page.getByRole("button", { name: "Connect agent" }).click();
+  expect((await sessionRequest).postDataJSON()).toEqual({ canvasId });
   const sheet = page.getByRole("dialog", { name: "Connect an agent" });
   await expect(sheet).toBeVisible();
   await expect(sheet.getByText("Waiting for an agent to claim the prompt")).toBeVisible();

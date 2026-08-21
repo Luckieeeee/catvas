@@ -144,7 +144,8 @@ then navigate history**.
 npm run demo
 ```
 
-Open `http://127.0.0.1:4173/demo/`. The deliberately minimal frontend includes the
+Open `http://127.0.0.1:4173/canvas/`. Individual canvases use a stable
+`/canvas/<canvas-id>` URL. The deliberately minimal frontend includes the
 canvas viewport, undo/redo controls, and explicit Save and Load controls. Click the paper
 to create text; the renderer converts the screen point to page coordinates, ignores clicks
 outside the paper, starts the edit session, and commits the native text input on Enter or

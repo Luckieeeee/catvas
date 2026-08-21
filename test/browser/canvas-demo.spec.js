@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const undoShortcut = process.platform === "darwin" ? "Meta+Z" : "Control+Z";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/demo/");
+  await page.goto("/canvas/");
   await expect(page.getByRole("heading", { name: "Your canvases" })).toBeVisible();
   await page.getByRole("button", { name: "Create canvas" }).click();
   await expect(page.getByRole("textbox", { name: "Canvas title" })).toHaveValue("Untitled");

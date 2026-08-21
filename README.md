@@ -60,7 +60,10 @@ npx playwright install chrome
 npm run demo
 ```
 
-Then open **http://127.0.0.1:4173/demo/**. Canvases are stored in `data/canvases.sqlite`.
+Then open **http://127.0.0.1:4173/canvas/**. Each editor URL includes the canvas ID,
+for example `http://127.0.0.1:4173/canvas/2b64a18a-5c11-4d2a-9d4f-2f3f20cae456`.
+Canvases are stored in
+`data/canvases.sqlite` under that same ID.
 
 Useful environment variables:
 
