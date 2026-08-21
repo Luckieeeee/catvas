@@ -202,6 +202,16 @@ test("text node mutation no-ops preserve state identity", () => {
   assert.equal(removeTextNode(state, "missing"), state);
 });
 
+test("runtime document and node revisions advance without being serialized", () => {
+  const initial = createEditorState(createDocument([node({ id: "runtime", text: "one" })]));
+  const edited = editTextNode(initial, "runtime", { text: "two" });
+  assert.equal(initial.revision, 0);
+  assert.equal(edited.revision, 1);
+  assert.equal(edited.nodeRevisions.get("runtime"), 1);
+  assert.equal(JSON.stringify(edited).includes("nodeRevisions"), false);
+  assert.equal(serializeDocument(edited.document).includes("revision"), false);
+});
+
 test("text node mutations retain current error behavior", () => {
   const state = createEditorState(createDocument([node()]));
 

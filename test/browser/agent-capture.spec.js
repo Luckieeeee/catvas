@@ -298,9 +298,9 @@ test("previews mixed edits, stops late output, and accepts one atomic history en
           release();
         });
         responder.applyOperations([
-          { version: 1, operationId: "edit", sequence: 1, type: "update", nodeId: "title", changes: { text: "Previewed" } },
-          { version: 1, operationId: "move", sequence: 2, type: "transform", nodeId: "title", x: 1500, scale: 1.25 },
-          { version: 1, operationId: "delete", sequence: 3, type: "remove", nodeId: "ink" },
+          { version: 1, operationId: "edit", sequence: 1, type: "update", nodeId: "title", expectedRevision: 0, changes: { text: "Previewed" } },
+          { version: 1, operationId: "move", sequence: 2, type: "transform", nodeId: "title", expectedRevision: 1, x: 1500, scale: 1.25 },
+          { version: 1, operationId: "delete", sequence: 3, type: "remove", nodeId: "ink", expectedRevision: 0 },
           { version: 1, operationId: "add", sequence: 4, type: "add", node: { id: "answer", type: "text", x: 1500, y: 1700, text: "New" } },
         ]);
         await stopped;

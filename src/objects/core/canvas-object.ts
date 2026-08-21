@@ -86,6 +86,10 @@ export function boundsIntersect(left: SelectionBounds, right: SelectionBounds): 
     left.top <= right.bottom && left.bottom >= right.top;
 }
 
+export function boundsForPoint(point: Point): SelectionBounds {
+  return { left: point.x, top: point.y, right: point.x, bottom: point.y };
+}
+
 /** Hit-tests mixed objects in reverse paint order, then the selected object's outline. */
 export function hitTestObjects(
   nodes: readonly CanvasNode[],

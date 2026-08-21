@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  AddTextCommand,
   AgentPreviewPatch,
   CanvasOperationValidationError,
   EditorController,
+  insertNode,
+  removeNode,
 } from "../../dist/src/index.js";
 
 const base = {
@@ -52,8 +55,8 @@ test("accept is one atomic undo and redo entry with node-level values", () => {
   ]);
   const command = patch.createCommand();
   assert.deepEqual(command.changes.map(({ nodeId }) => nodeId), ["title", "ink"]);
-  assert.equal(command.changes[0].before.text, "Draft");
-  assert.equal(command.changes[0].after.text, "Accepted");
+  assert.equal(command.changes[0].before.node.text, "Draft");
+  assert.equal(command.changes[0].after.node.text, "Accepted");
 
   const editor = new EditorController(base);
   editor.execute(command);
@@ -87,4 +90,81 @@ test("rejects a whole message before previewing any invalid operation", () => {
     { version: 1, operationId: "reuse", sequence: 3, type: "remove", nodeId: "title" },
     { version: 1, operationId: "reuse-2", sequence: 4, type: "add", node: { id: "title", type: "text", x: 0, y: 0, text: "reused" } },
   ]), /unique/);
+});
+
+test("stale operations are recoverable and do not discard later operations", () => {
+  const patch = new AgentPreviewPatch(base, "run-conflict", {
+    revision: 7,
+    nodeRevisions: { title: 4, ink: 6 },
+  });
+  const result = patch.applyOperations([
+    { version: 1, operationId: "stale", sequence: 1, type: "update", nodeId: "title", expectedRevision: 3, changes: { text: "stale" } },
+    { version: 1, operationId: "fresh", sequence: 2, type: "transform", nodeId: "ink", expectedRevision: 6, x: 700 },
+  ]);
+
+  assert.equal(result.conflicts.length, 1);
+  assert.deepEqual(result.conflicts[0], {
+    operationId: "stale",
+    nodeId: "title",
+    expectedRevision: 3,
+    actualRevision: 4,
+    latestNode: base.nodes[0],
+  });
+  assert.equal(result.document.nodes[0].text, "Draft");
+  assert.equal(result.document.nodes[1].x, 700);
+});
+
+test("agent accept and undo preserve a user command interleaved before acceptance", () => {
+  const patch = new AgentPreviewPatch(base, "run-interleaved");
+  patch.applyOperations([
+    { version: 1, operationId: "agent-edit", sequence: 1, type: "update", nodeId: "title", changes: { text: "Agent" } },
+  ]);
+  const editor = new EditorController(base);
+  editor.execute(new AddTextCommand({ id: "user-note", x: 900, y: 900, text: "User" }));
+  editor.execute(patch.createCommand());
+  assert.deepEqual(editor.toJSON().nodes.map(({ id }) => id), ["title", "ink", "user-note"]);
+  assert.equal(editor.toJSON().nodes[0].text, "Agent");
+
+  editor.undo();
+  assert.deepEqual(editor.toJSON().nodes.map(({ id }) => id), ["title", "ink", "user-note"]);
+  assert.equal(editor.toJSON().nodes[0].text, "Draft");
+  editor.destroy();
+});
+
+test("revisioned previews rebase over unrelated committed user changes", () => {
+  const editor = new EditorController(base);
+  const runtime = editor.getRuntimeSnapshot();
+  const patch = new AgentPreviewPatch(base, "run-rebase", {
+    revision: runtime.revision,
+    nodeRevisions: runtime.nodeRevisions,
+  });
+  assert.throws(() => patch.applyOperations([
+    { version: 1, operationId: "missing-revision", sequence: 1, type: "update", nodeId: "title", changes: { text: "No" } },
+  ]), /expectedRevision/);
+  patch.applyOperations([
+    { version: 1, operationId: "agent", sequence: 1, type: "update", nodeId: "title", expectedRevision: 0, changes: { text: "Agent" } },
+  ]);
+  editor.execute(new AddTextCommand({ id: "outside", x: 20, y: 20, text: "Outside" }));
+  patch.rebase(editor.getRuntimeSnapshot());
+  assert.deepEqual(patch.getSnapshot().nodes.map(({ id }) => id), ["title", "ink", "outside"]);
+  assert.equal(patch.getSnapshot().nodes[0].text, "Agent");
+  assert.equal(patch.getRevisionSnapshot().revision, 2);
+  editor.destroy();
+});
+
+test("undo restores removed agent nodes relative to interleaved user insertions", () => {
+  const patch = new AgentPreviewPatch(base, "run-remove-order");
+  patch.applyOperations([
+    { version: 1, operationId: "remove-title", sequence: 1, type: "remove", nodeId: "title" },
+  ]);
+  const user = { id: "user-first", type: "text", x: 1, y: 1, text: "User" };
+  const editor = new EditorController(base);
+  editor.execute({
+    do: (state) => insertNode(state, user, 0),
+    undo: (state) => removeNode(state, user.id),
+  });
+  editor.execute(patch.createCommand());
+  editor.undo();
+  assert.deepEqual(editor.toJSON().nodes.map(({ id }) => id), ["user-first", "title", "ink"]);
+  editor.destroy();
 });

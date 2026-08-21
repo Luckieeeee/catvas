@@ -4,6 +4,7 @@ import {
   type TextNode,
   type CanvasNode,
   type CanvasTextDocument,
+  type RuntimeDocumentSnapshot,
 } from "../document/model.js";
 import { AddTextCommand } from "../editor/commands.js";
 import type { TextCanvasEditor } from "../editor/editor-controller.js";
@@ -11,6 +12,7 @@ import { textObject } from "../objects/text/text-object.js";
 import { traceStrokePath } from "../objects/stroke/stroke-object.js";
 import { isPointInSelectionBounds } from "../objects/core/selection-presentation.js";
 import {
+  boundsIntersect,
   objectTypeFor,
   selectionBoundsForNodes,
   type SelectionBounds,
@@ -62,6 +64,7 @@ const RESPONSE_MAX_WIDTH = 760;
 
 interface ReviewPresentation {
   readonly runId: string;
+  readonly capturedNodeIds: readonly string[];
   readonly polygon: readonly Point[];
   readonly annotations: readonly AgentAnnotationVector[];
   readonly annotationBounds: SelectionBounds;
@@ -72,6 +75,7 @@ interface ReviewPresentation {
   stopped: boolean;
   stopHandler: (() => void | Promise<void>) | undefined;
   error: string | undefined;
+  conflictHandler: ((result: import("./canvas-operation.js").CanvasOperationApplyResult) => void | Promise<void>) | undefined;
 }
 
 export class AgentCaptureController {
@@ -87,6 +91,8 @@ export class AgentCaptureController {
   private dashOffset = 0;
   private animationFrame: number | undefined;
   private generation = 0;
+  private captureEnabled = true;
+  private applyingAcceptedPatch = false;
 
   constructor(options: AgentCaptureControllerOptions) {
     this.options = options;
@@ -105,9 +111,55 @@ export class AgentCaptureController {
     return patch?.hasChanges() ? patch.getSnapshot() : undefined;
   }
 
+  getActiveRunId(): string | undefined {
+    return this.presentation?.runId;
+  }
+
+  hasAcceptableChanges(): boolean {
+    return this.presentation !== undefined && hasReviewChanges(this.presentation);
+  }
+
+  setCaptureEnabled(enabled: boolean): void {
+    this.captureEnabled = enabled;
+  }
+
+  /** Keeps an active preview based on the latest committed user document. */
+  handleDocumentChange(snapshot: RuntimeDocumentSnapshot): void {
+    if (this.presentation === undefined || this.applyingAcceptedPatch) return;
+    this.presentation.previewPatch.rebase(snapshot);
+    this.options.render();
+  }
+
+  isNodeLocked(id: string): boolean {
+    if (this.selectedNodes.some((node) => node.id === id)) return true;
+    const presentation = this.presentation;
+    return presentation !== undefined && (
+      presentation.previewPatch.getTouchedNodeIds().includes(id) ||
+      presentation.capturedNodeIds.includes(id)
+    );
+  }
+
+  isRegionLocked(bounds: SelectionBounds): boolean {
+    const lasso = this.lassoBounds ?? (this.presentation === undefined
+      ? undefined
+      : boundsForPoints(this.presentation.polygon));
+    if (lasso !== undefined && boundsIntersect(lasso, bounds)) return true;
+    const presentation = this.presentation;
+    if (presentation === undefined) return false;
+    const response = expectedResponseBounds(presentation);
+    if (boundsIntersect(response, bounds)) return true;
+    const touched = new Set(presentation.previewPatch.getTouchedNodeIds());
+    const snapshots = [this.options.getSnapshot(), presentation.previewPatch.getSnapshot()];
+    return snapshots.some((snapshot) => snapshot.nodes.some((node) => {
+      if (!touched.has(node.id)) return false;
+      const nodeBounds = selectionBoundsForNodes([node], this.options.getTransform().scale);
+      return nodeBounds !== undefined && boundsIntersect(nodeBounds, bounds);
+    }));
+  }
+
   acceptResponse(): boolean {
     if (
-      this.runState !== "review" ||
+      !isReviewState(this.runState) ||
       this.presentation === undefined ||
       !hasReviewChanges(this.presentation)
     ) return false;
@@ -127,11 +179,20 @@ export class AgentCaptureController {
     return true;
   }
 
+  abandonRun(): boolean {
+    if (this.presentation !== undefined) {
+      this.finishRun();
+      return true;
+    }
+    return this.cancel();
+  }
+
   hasDraft(): boolean {
     return this.lassoPolygon !== undefined || this.active !== undefined || this.annotations.length > 0;
   }
 
   begin(point: Point, pointerId: number): boolean {
+    if (!this.captureEnabled && this.runState === "idle") return false;
     if (
       isRespondingState(this.runState) ||
       isReviewState(this.runState)
@@ -271,7 +332,8 @@ export class AgentCaptureController {
     if (polygon === undefined || bounds === undefined || this.annotations.length === 0) return;
     const generation = ++this.generation;
     const runId = createRunId();
-    const snapshot = this.options.getSnapshot();
+    const runtimeSnapshot = this.options.controller.getRuntimeSnapshot();
+    const snapshot = runtimeSnapshot.document;
     const annotations = this.annotations.map((annotation) => ({
       points: annotation.points.map((point) => ({ ...point })),
     }));
@@ -293,6 +355,7 @@ export class AgentCaptureController {
     const capture: AgentCapture = {
       runId,
       canvasSnapshot: snapshot,
+      runtimeSnapshot,
       lasso: {
         polygon: polygon.map((point) => ({ ...point })),
         bounds: { ...bounds },
@@ -306,16 +369,22 @@ export class AgentCaptureController {
     };
     this.presentation = {
       runId,
+      capturedNodeIds: selectedNodes.map((node) => node.id),
       polygon: polygon.map((point) => ({ ...point })),
       annotations,
       annotationBounds: { ...annotationBounds },
       responseAnchor: anchor,
       previewText: "",
       previewNode: undefined,
-      previewPatch: new AgentPreviewPatch(snapshot, runId),
+      previewPatch: new AgentPreviewPatch(snapshot, runId, {
+        revision: runtimeSnapshot.revision,
+        nodeRevisions: runtimeSnapshot.nodeRevisions,
+        requireExpectedRevisions: true,
+      }),
       stopped: false,
       stopHandler: undefined,
       error: undefined,
+      conflictHandler: undefined,
     };
     this.clearDraft();
     this.setRunState("thinking");
@@ -346,8 +415,12 @@ export class AgentCaptureController {
       },
       applyOperations: (message) => {
         withCurrentPresentation((current) => {
-          if (Array.isArray(message)) current.previewPatch.applyOperations(message);
-          else current.previewPatch.applyMessage(message);
+          const result = Array.isArray(message)
+            ? current.previewPatch.applyOperations(message)
+            : current.previewPatch.applyMessage(message);
+          if (result.conflicts.length > 0 && current.conflictHandler !== undefined) {
+            runInBackground(() => current.conflictHandler?.(result));
+          }
           this.setRunState("streaming");
         });
       },
@@ -388,6 +461,12 @@ export class AgentCaptureController {
         if (typeof handler !== "function") return;
         withCurrentPresentation((current) => {
           current.stopHandler = handler;
+        });
+      },
+      onConflicts: (handler) => {
+        if (typeof handler !== "function") return;
+        withCurrentPresentation((current) => {
+          current.conflictHandler = handler;
         });
       },
     };
@@ -480,18 +559,22 @@ export class AgentCaptureController {
         },
       });
     } else if (this.runState === "failed") {
-      actions.push({
-        kind: "discard",
-        label: "Discard",
-        bounds: { left, top, right: left + discardWidth, bottom: top + height },
-      });
+      if (hasReviewChanges(presentation)) {
+        const acceptWidth = 72 / scale;
+        actions.push({ kind: "accept", label: "Accept", bounds: { left, top, right: left + acceptWidth, bottom: top + height } });
+        actions.push({ kind: "discard", label: "Discard", bounds: { left: left + acceptWidth + gap, top, right: left + acceptWidth + gap + discardWidth, bottom: top + height } });
+      } else {
+        actions.push({ kind: "discard", label: "Discard", bounds: { left, top, right: left + discardWidth, bottom: top + height } });
+      }
     }
     return actions;
   }
 
   private accept(): void {
     const presentation = this.presentation;
-    if (presentation === undefined || this.runState !== "review") return;
+    if (presentation === undefined || !isReviewState(this.runState) || !hasReviewChanges(presentation)) return;
+    this.applyingAcceptedPatch = true;
+    try {
     if (presentation.previewPatch.hasChanges()) {
       this.options.controller.execute(presentation.previewPatch.createCommand());
     } else {
@@ -505,6 +588,9 @@ export class AgentCaptureController {
         fontSize: RESPONSE_FONT_SIZE,
         maxWidth: RESPONSE_MAX_WIDTH,
       }));
+    }
+    } finally {
+      this.applyingAcceptedPatch = false;
     }
     const acceptedSnapshot = this.options.controller.getSnapshot();
     const onPatchAccepted = this.options.onPatchAccepted;
@@ -735,6 +821,18 @@ function isRespondingState(state: AgentRunState): boolean {
 
 function isReviewState(state: AgentRunState): boolean {
   return state === "review" || state === "failed";
+}
+
+function expectedResponseBounds(presentation: ReviewPresentation): SelectionBounds {
+  if (presentation.previewNode !== undefined) {
+    return textObject.measureBox(presentation.previewNode, 1);
+  }
+  return {
+    left: presentation.responseAnchor.x,
+    top: presentation.responseAnchor.y,
+    right: presentation.responseAnchor.x + RESPONSE_MAX_WIDTH,
+    bottom: presentation.responseAnchor.y + 480,
+  };
 }
 
 function runInBackground(task: () => void | Promise<void>): void {

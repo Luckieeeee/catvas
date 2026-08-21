@@ -10,7 +10,7 @@ export function createBootstrapPrompt(sessionUrl) {
     "The approval response returns an agentToken. Keep it in memory and use it as a bearer token to:",
     "- GET <Session URL>/events?cursor=0&wait=25000 to long-poll ordered events.",
     '- POST <Session URL>/events with {"type":"<event-type>","payload":<json>} to publish.',
-    "Canvas edit requests arrive as run.started events after a canvas.snapshot event with the committed version 1 document.",
+    "Canvas edit requests arrive as run.started events after a canvas.snapshot event with the committed version 1 document plus runtime revision and nodeRevisions fields.",
     "For compatibility, the same request also arrives as capture.request. Handle each runId only once.",
     "The request semanticContent.text is authoritative when request.image is null.",
     "Only when payload.image is present, fetch payload.image.url exactly once with the same bearer token for additional visual context; do not probe it without authentication.",
@@ -18,7 +18,10 @@ export function createBootstrapPrompt(sessionUrl) {
     "Never reply that no question was detected.",
     "For canvas edits, publish run.operations with payload {version:1,runId,operations}.",
     "Each operation is {version:1,operationId,sequence,type,...}; sequence must strictly increase and IDs must be unique.",
-    "Supported types are add {node}, update {nodeId,changes}, transform {nodeId,x?,y?,scale?}, and remove {nodeId}.",
+    "Supported types are add {node}, update {nodeId,expectedRevision,changes}, transform {nodeId,expectedRevision,x?,y?,scale?}, and remove {nodeId,expectedRevision}.",
+    "Updates, transforms, and removals must use the latest advertised per-node expectedRevision.",
+    "A stale operation is skipped while the run remains active. Rebase it from the latestNode and actualRevision in the owner's run.conflict event, then retry with a new operationId and sequence.",
+    "canvas.changed events contain unrelated owner edits and their latest runtime revisions; incorporate them before sending later operations.",
     "Finish edits with run.completed {version:1,runId}; use run.failed or run.cancelled on failure or cancellation.",
     "If the owner publishes run.cancelled, stop immediately; later operations for that run are rejected.",
     "Stream text with capture.response.delta and payload {requestId,textDelta}.",
@@ -30,5 +33,6 @@ export function createBootstrapPrompt(sessionUrl) {
     "A canvas.changed event confirms an accepted commit for one run; it is not an instruction to disconnect.",
     "Do not POST <Session URL>/disconnect after finishing a request or confirming its commit.",
     "POST <Session URL>/disconnect only when the canvas owner explicitly asks to end the agent session. Otherwise remain connected and keep polling.",
+    "This bearer capability is limited to this exact canvas session. Do not access other canvas IDs, persistence APIs, arbitrary server paths, local files, or shell execution.",
   ].join("\n");
 }

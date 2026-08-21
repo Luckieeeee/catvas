@@ -18,6 +18,7 @@ import {
   type Point,
 } from "./geometry.js";
 import {
+  boundsForPoint,
   boundsIntersect,
   canvasToolFor,
   hitTestObjects,
@@ -128,6 +129,7 @@ export class CanvasTextRenderer {
   private readonly interaction: ObjectInteractionController;
   private readonly agentCapture: AgentCaptureController;
   private readonly agentInteraction: PointerInteractionController;
+  private readonly agentControls: AgentDomControls;
   private transform: CanvasTransform;
   private fitScale = 1;
   private hasSized = false;
@@ -148,6 +150,11 @@ export class CanvasTextRenderer {
     this.onToolChange = options.onToolChange;
     this.newTextStyle = { ...options.newTextStyle };
     this.activeTool = canvasToolFor(options.initialTool ?? "text");
+    this.agentControls = createAgentDomControls(this.inputParent, {
+      stop: () => this.stopAgentResponse(),
+      accept: () => this.acceptAgentResponse(),
+      discard: () => this.discardAgentResponse(),
+    });
 
     const context = this.canvas.getContext("2d");
     if (context === null) {
@@ -179,6 +186,8 @@ export class CanvasTextRenderer {
       hitTestSelectionBox: (world) => this.hitTestSelectionBoxAtWorldPoint(world),
       hitTestResizeHandle: (world) => this.hitTestResizeHandleAtWorldPoint(world),
       nodesInBounds: (bounds) => this.nodesInBounds(bounds),
+      isNodeLocked: (id) => this.agentCapture?.isNodeLocked(id) ?? false,
+      isRegionLocked: (bounds) => this.agentCapture?.isRegionLocked(bounds) ?? false,
       setSelection: (ids) => this.setSelection(ids),
       applySelectionCursor: () => this.applySelectionCursor(),
       render: () => this.render(),
@@ -192,9 +201,10 @@ export class CanvasTextRenderer {
       pageColor: this.pageColor,
       inactivityMs: options.agentInactivityMs ?? 2_000,
       ...(options.onAgentCapture === undefined ? {} : { onCapture: options.onAgentCapture }),
-      ...(options.onAgentRunStateChange === undefined
-        ? {}
-        : { onRunStateChange: options.onAgentRunStateChange }),
+      onRunStateChange: (state) => {
+        updateAgentDomControls(this.agentControls, state, this.agentCapture);
+        options.onAgentRunStateChange?.(state);
+      },
       ...(options.onAgentPatchAccepted === undefined
         ? {}
         : { onPatchAccepted: options.onAgentPatchAccepted }),
@@ -216,6 +226,7 @@ export class CanvasTextRenderer {
     };
     this.unsubscribe = this.controller.subscribe((event) => {
       this.cachedSnapshot = event.snapshot;
+      this.agentCapture.handleDocumentChange(this.controller.getRuntimeSnapshot());
       if (event.type === "edit-session-change") {
         if (event.reason === "begin") {
           if (event.session.kind === "edit") {
@@ -284,6 +295,14 @@ export class CanvasTextRenderer {
     return this.agentCapture.getRunState();
   }
 
+  getAgentRunId(): string | undefined {
+    return this.agentCapture.getActiveRunId();
+  }
+
+  setAgentConnectionAvailable(available: boolean): void {
+    this.agentCapture.setCaptureEnabled(available);
+  }
+
   getAgentPreviewSnapshot(): Readonly<CanvasTextDocument> | undefined {
     return this.agentCapture.getPreviewSnapshot();
   }
@@ -300,12 +319,17 @@ export class CanvasTextRenderer {
     return this.agentCapture.stopResponse();
   }
 
+  abandonAgentRun(): boolean {
+    return this.agentCapture.abandonRun();
+  }
+
   setTool(tool: CanvasTool): void {
-    if (this.agentCapture.getRunState() !== "idle" && tool !== "agent") return;
     const nextTool = canvasToolFor(tool);
     if (nextTool === this.activeTool) return;
     this.interaction.finishInput("commit");
-    this.agentCapture.cancel();
+    if (this.agentCapture.getRunState() === "idle" || this.agentCapture.getRunState() === "capturing") {
+      this.agentCapture.cancel();
+    }
     this.activeTool = nextTool;
     if (tool === "agent" || tool === "stroke" || tool === "text" && (
       this.selectedNodeIds.length > 1 || this.getSelectedNode()?.type !== "text"
@@ -392,6 +416,7 @@ export class CanvasTextRenderer {
     }
     this.destroyed = true;
     this.agentCapture.destroy();
+    this.agentControls.root.remove();
     this.interaction.destroy();
     this.resizeObserver.disconnect();
     this.unsubscribe();
@@ -443,6 +468,7 @@ export class CanvasTextRenderer {
       return;
     }
     const hit = this.hitTestAtWorldPoint(world);
+    if (this.agentCapture.isRegionLocked(boundsForPoint(world))) return;
     if (hit === undefined) {
       this.setSelection([]);
       if (this.activeTool.type === "text") {
@@ -451,6 +477,7 @@ export class CanvasTextRenderer {
         this.activeTool.create?.(this.controller, world);
       }
     } else {
+      if (this.agentCapture.isNodeLocked(hit.id)) return;
       const onlySelected = this.getSelectedNodeId();
       if (onlySelected !== hit.id || !activateObject(this.activeTool, this.controller, hit)) {
         this.setSelection([hit.id]);
@@ -471,7 +498,7 @@ export class CanvasTextRenderer {
     if (selectedId === undefined) return;
     const hit = this.hitTestAtWorldPoint(world);
     if (
-      hit === undefined || hit.id !== selectedId ||
+      hit === undefined || hit.id !== selectedId || this.agentCapture.isNodeLocked(hit.id) ||
       !activateObject(objectTypeFor(hit).tool, this.controller, hit)
     ) {
       return;
@@ -502,7 +529,7 @@ export class CanvasTextRenderer {
     }
     if (event.key === "Enter") {
       const selected = this.getSelectedNode();
-      if (selected !== undefined && activateObject(objectTypeFor(selected).tool, this.controller, selected)) {
+      if (selected !== undefined && !this.agentCapture.isNodeLocked(selected.id) && activateObject(objectTypeFor(selected).tool, this.controller, selected)) {
         event.preventDefault();
       }
     } else if (event.key === "Escape" && this.activeTool.type === "agent" && this.agentCapture.cancel()) {
@@ -664,4 +691,61 @@ export class CanvasTextRenderer {
 
 function getDevicePixelRatio(): number {
   return Math.max(1, Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1);
+}
+
+interface AgentDomControls {
+  readonly root: HTMLDivElement;
+  readonly status: HTMLParagraphElement;
+  readonly stop: HTMLButtonElement;
+  readonly accept: HTMLButtonElement;
+  readonly discard: HTMLButtonElement;
+}
+
+function createAgentDomControls(
+  parent: HTMLElement,
+  actions: { readonly stop: () => unknown; readonly accept: () => unknown; readonly discard: () => unknown },
+): AgentDomControls {
+  const root = document.createElement("div");
+  root.className = "canvas-agent-dom-controls";
+  root.hidden = true;
+  const status = document.createElement("p");
+  status.className = "canvas-agent-status";
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  status.setAttribute("aria-atomic", "true");
+  const stop = agentButton("Stop", actions.stop);
+  const accept = agentButton("Accept", actions.accept);
+  const discard = agentButton("Discard", actions.discard);
+  root.append(status, stop, accept, discard);
+  parent.append(root);
+  return { root, status, stop, accept, discard };
+}
+
+function agentButton(label: string, action: () => unknown): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.setAttribute("aria-label", `${label} agent response`);
+  button.addEventListener("click", action);
+  return button;
+}
+
+function updateAgentDomControls(
+  controls: AgentDomControls,
+  state: AgentRunState,
+  capture: AgentCaptureController,
+): void {
+  controls.root.hidden = state === "idle" || state === "capturing";
+  controls.stop.hidden = state !== "thinking" && state !== "streaming";
+  controls.accept.hidden = state !== "review" && state !== "failed";
+  controls.discard.hidden = state !== "review" && state !== "failed";
+  controls.accept.disabled = !capture.hasAcceptableChanges();
+  controls.status.textContent = ({
+    idle: "Agent is idle.",
+    capturing: "Agent capture in progress.",
+    thinking: "Agent is thinking. Stop is available.",
+    streaming: "Agent changes are arriving. Stop is available.",
+    review: "Agent response ready. Accept or discard the changes.",
+    failed: "Agent connection or response failed. Review any partial response, then accept or discard.",
+  })[state];
 }

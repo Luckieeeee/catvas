@@ -6,6 +6,15 @@ const TEN_MINUTES = 10 * 60 * 1_000;
 const THIRTY_MINUTES = 30 * 60 * 1_000;
 const TERMINAL_SESSION_RETENTION = 5 * 60 * 1_000;
 const TERMINAL_STATUSES = new Set(["expired", "revoked", "disconnected"]);
+const OWNER_EVENT_TYPES = new Set([
+  "canvas.snapshot", "canvas.changed", "run.started", "run.cancelled",
+  "run.conflict", "capture.request",
+]);
+const AGENT_EVENT_TYPES = new Set([
+  "run.operations", "run.completed", "run.failed", "run.cancelled",
+  "capture.response.delta", "capture.response.completed", "capture.response.complete",
+  "capture.response", "capture.response.failed", "capture.response.error",
+]);
 
 export class AgentSessionError extends Error {
   constructor(statusCode, code, message, details = {}) {
@@ -210,6 +219,11 @@ export class AgentSessionService {
   }
 
   validateRunEvent(cancelledRuns, role, message) {
+    const allowed = role === "owner" ? OWNER_EVENT_TYPES : AGENT_EVENT_TYPES;
+    const reservedForOtherRole = role === "owner" ? AGENT_EVENT_TYPES : OWNER_EVENT_TYPES;
+    if (!allowed.has(message.type) && reservedForOtherRole.has(message.type)) {
+      throw new AgentSessionError(403, "event_not_allowed", `${role} cannot publish ${message.type} events`);
+    }
     const runId = message.payload?.runId;
     if (
       role === "agent" && message.type === "run.operations" &&
@@ -371,16 +385,32 @@ export class AgentSessionService {
     return session;
   }
 
-  authenticate(session, token) {
+  roleForToken(session, token) {
     if (tokensEqual(session.ownerToken, token)) return "owner";
     if (session.agentToken !== undefined && tokensEqual(session.agentToken, token)) return "agent";
-    throw new AgentSessionError(401, "invalid_token", "The session token is invalid");
+    return undefined;
+  }
+
+  authenticate(session, token) {
+    const role = this.roleForToken(session, token);
+    if (role === undefined) {
+      throw new AgentSessionError(401, "invalid_token", "The session token is invalid");
+    }
+    return role;
   }
 
   authenticateOwner(session, token) {
     if (!tokensEqual(session.ownerToken, token)) {
       throw new AgentSessionError(401, "invalid_token", "The canvas owner token is invalid");
     }
+  }
+
+  isSessionToken(token) {
+    if (typeof token !== "string") return false;
+    for (const session of this.sessions.values()) {
+      if (this.roleForToken(session, token) !== undefined) return true;
+    }
+    return false;
   }
 
   requireStatus(session, status) {

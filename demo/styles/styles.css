@@ -573,6 +573,36 @@ button.primary:hover:not(:disabled) { border-color: var(--border-selected); back
   cursor: text;
 }
 
+.canvas-agent-dom-controls {
+  position: fixed;
+  z-index: 4;
+  right: 24px;
+  bottom: 54px;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: var(--surface-raised-solid);
+  box-shadow: var(--shadow-bar);
+}
+
+.canvas-agent-dom-controls[hidden],
+.canvas-agent-dom-controls button[hidden] { display: none; }
+
+.canvas-agent-dom-controls button { min-height: 34px; }
+.canvas-agent-dom-controls button:not(:disabled):first-of-type { color: var(--text-danger); }
+
+.canvas-agent-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
 .status-bar {
   position: relative;
   z-index: 1;

@@ -1,4 +1,6 @@
-export async function requestAgentCapture({ api, connection, capture, responder }) {
+const RUN_TIMEOUT_MS = 2 * 60_000;
+
+export async function requestAgentCapture({ api, connection, capture, responder, signal }) {
   if (connection?.session.status !== "connected") {
     throw new Error("The agent is no longer connected.");
   }
@@ -7,6 +9,9 @@ export async function requestAgentCapture({ api, connection, capture, responder 
   const requestId = capture.runId ?? crypto.randomUUID();
   const runId = requestId;
   const pollController = new AbortController();
+  const abortPoll = () => pollController.abort();
+  signal?.addEventListener("abort", abortPoll, { once: true });
+  const timeout = setTimeout(abortPoll, RUN_TIMEOUT_MS);
   let cancelled = false;
   responder.onStopRequested?.(async () => {
     if (cancelled) return;
@@ -17,59 +22,93 @@ export async function requestAgentCapture({ api, connection, capture, responder 
       payload: { version: 1, runId, reason: "owner_cancelled" },
     }]).catch(() => undefined);
   });
-
-  const recognitionStrokes = recognitionStrokesFor(capture.selectedNodes);
-  let recognition;
-  if (recognitionStrokes.length > 0) {
-    try {
-      const result = await api.recognizeAgentInk(sessionId, ownerToken, recognitionStrokes);
-      if (result?.status === "accepted") recognition = result;
-    } catch {
-      // Recognition is an optimization. Preserve the image request path on failure.
-    }
-  }
-  if (cancelled) return;
-
-  const typedOnly = recognitionStrokes.length === 0 && capture.plainText.trim().length > 0;
-  const semanticOnly = capture.recognizedCommand === "question"
-    && (typedOnly || recognition !== undefined);
-  const uploaded = semanticOnly
-    ? undefined
-    : await api.uploadAgentCapture(sessionId, ownerToken, capture.croppedPng.blob);
-  if (cancelled) return;
-
-  const requestPayload = createRequestPayload(capture, recognition, uploaded, requestId, runId);
-  const published = await api.publishAgentEvents(sessionId, ownerToken, [
-    {
-      type: "canvas.snapshot",
-      payload: { version: 1, runId, document: capture.canvasSnapshot },
-    },
-    {
-      type: "run.started",
-      payload: { version: 1, runId, request: requestPayload },
-    },
-    // Kept during the protocol transition for add-only agents.
-    { type: "capture.request", payload: requestPayload },
-  ]);
-
-  await receiveAgentResponse({
-    api,
-    sessionId,
-    ownerToken,
-    runId,
-    cursor: published.cursor,
-    pollController,
-    responder,
-    isCancelled: () => cancelled,
+  responder.onConflicts?.(async (result) => {
+    await api.publishAgentEvents(sessionId, ownerToken, [{
+      type: "run.conflict",
+      payload: {
+        version: 1,
+        runId,
+        revision: result.revision,
+        conflicts: result.conflicts,
+      },
+    }]);
   });
+
+  try {
+    const recognitionStrokes = recognitionStrokesFor(capture.selectedNodes);
+    let recognition;
+    if (recognitionStrokes.length > 0) {
+      try {
+        const result = await api.recognizeAgentInk(sessionId, ownerToken, recognitionStrokes);
+        if (result?.status === "accepted") recognition = result;
+      } catch {
+        // Recognition is an optimization. Preserve the image request path on failure.
+      }
+    }
+    if (cancelled) return;
+
+    const typedOnly = recognitionStrokes.length === 0 && capture.plainText.trim().length > 0;
+    const semanticOnly = capture.recognizedCommand === "question"
+      && (typedOnly || recognition !== undefined);
+    const uploaded = semanticOnly
+      ? undefined
+      : await api.uploadAgentCapture(sessionId, ownerToken, capture.croppedPng.blob);
+    if (cancelled) return;
+
+    const requestPayload = createRequestPayload(capture, recognition, uploaded, requestId, runId);
+    const published = await api.publishAgentEvents(sessionId, ownerToken, [
+      {
+        type: "canvas.snapshot",
+        payload: {
+          version: 1,
+          runId,
+          document: capture.canvasSnapshot,
+          ...runtimeRevisionFields(capture.runtimeSnapshot),
+        },
+      },
+      {
+        type: "run.started",
+        payload: { version: 1, runId, request: requestPayload },
+      },
+      // Kept during the protocol transition for add-only agents.
+      { type: "capture.request", payload: requestPayload },
+    ]);
+
+    await receiveAgentResponse({
+      api,
+      sessionId,
+      ownerToken,
+      runId,
+      cursor: published.cursor,
+      pollController,
+      responder,
+      isCancelled: () => cancelled,
+    });
+  } catch (error) {
+    if (pollController.signal.aborted && !cancelled) {
+      throw new Error(signal?.aborted
+        ? "The agent disconnected. Review any partial response."
+        : "The agent response timed out. Review any partial response.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortPoll);
+  }
 }
 
-export async function publishCanvasChanged({ api, connection, document, runId }) {
+export async function publishCanvasChanged({ api, connection, document, runId, runtime }) {
   if (connection?.session.status !== "connected") return;
   await api.publishAgentEvents(connection.session.id, connection.ownerToken, [{
     type: "canvas.changed",
-    payload: { version: 1, runId, document },
+    payload: { version: 1, runId, document, ...runtimeRevisionFields(runtime) },
   }]);
+}
+
+function runtimeRevisionFields(runtime) {
+  return runtime === undefined
+    ? {}
+    : { revision: runtime.revision, nodeRevisions: runtime.nodeRevisions };
 }
 
 export function recognitionStrokesFor(nodes) {
@@ -158,6 +197,9 @@ async function receiveAgentResponse({
 }
 
 function dispatchAgentEvent(event, runId, responder) {
+  if (event === null || typeof event !== "object" || event.payload === null || typeof event.payload !== "object") {
+    return false;
+  }
   if (event.type === "run.operations") {
     responder.applyOperations({
       version: event.payload.version,

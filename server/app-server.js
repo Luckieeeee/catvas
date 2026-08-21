@@ -12,6 +12,9 @@ import { AgentSessionService } from "./agent-session-service.js";
 import { MyScriptRecognitionService } from "./myscript-recognition-service.js";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const publicRoots = [resolve(projectRoot, "demo"), resolve(projectRoot, "dist")];
+// Browser-test support is an exact-file exception, not a project-directory mount.
+const publicFiles = new Set([resolve(projectRoot, "test/browser/browser-test-utils.js")]);
 const databasePath = process.env.CANVAS_DB_PATH ?? resolve(projectRoot, "data/canvases.sqlite");
 if (databasePath !== ":memory:") {
   mkdirSync(dirname(databasePath), { recursive: true });
@@ -165,7 +168,18 @@ const apiRoutes = [
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
-    if (url.pathname.startsWith("/api/")) {
+    const isApi = url.pathname.startsWith("/api/");
+    // An agent bearer token is scoped to its own session endpoints and nothing else.
+    if (!url.pathname.startsWith("/api/v1/agent-sessions") &&
+      agentSessions.isSessionToken(bearerToken(request))) {
+      sendJson(response, 403, {
+        error: isApi
+          ? "Agent sessions cannot access canvas persistence APIs"
+          : "Agent sessions cannot access server files",
+      });
+      return;
+    }
+    if (isApi) {
       await handleApi(request, response, url);
       return;
     }
@@ -259,7 +273,7 @@ function serveFile(request, response, pathname) {
   }
   const route = pathname === "/" ? "/demo/" : pathname;
   let filePath = resolve(projectRoot, `.${route}`);
-  if (filePath !== projectRoot && !filePath.startsWith(`${projectRoot}${sep}`)) {
+  if (!isPublicPath(filePath)) {
     sendJson(response, 403, { error: "Forbidden" });
     return;
   }
@@ -280,6 +294,11 @@ function serveFile(request, response, pathname) {
     return;
   }
   createReadStream(filePath).pipe(response);
+}
+
+function isPublicPath(filePath) {
+  return publicFiles.has(filePath) ||
+    publicRoots.some((root) => filePath === root || filePath.startsWith(`${root}${sep}`));
 }
 
 async function readJsonBody(request) {

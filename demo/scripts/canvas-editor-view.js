@@ -32,18 +32,20 @@ export class CanvasEditorView {
     this.renderer = new CanvasTextRenderer({
       canvas: this.canvas,
       controller: this.editor,
-      onChange: () => this.updateStatus(),
+      onChange: (document) => {
+        this.updateStatus();
+        this.notifyActiveAgentOfChange(document);
+      },
       ...canvasTheme(),
       onToolChange: (tool) => this.updateToolState(tool),
       onAgentCapture: (capture, responder) => this.respondToAgentCapture(capture, responder),
       onAgentRunStateChange: (state) => this.setAgentRunState(state),
-      onAgentPatchAccepted: (document, runId) =>
-        this.agentConnectionView?.notifyCanvasChanged(document, runId),
     });
     this.agentConnectionView = new AgentConnectionView({
       root: document,
       api,
       onConnectionChange: (connected) => {
+        this.renderer.setAgentConnectionAvailable(connected);
         if (!connected && this.renderer.getTool() === "agent") this.renderer.setTool("select");
       },
     });
@@ -89,6 +91,7 @@ export class CanvasEditorView {
   }
 
   async openCanvas(result) {
+    this.renderer.abandonAgentRun();
     this.agentConnectionView.beginCanvasContext(result.canvas.id);
     this.applySavedCanvas(result);
     this.updateStatus();
@@ -117,6 +120,7 @@ export class CanvasEditorView {
   }
 
   reset() {
+    this.renderer.abandonAgentRun();
     this.agentConnectionView.beginCanvasContext();
     this.editor.loadJSON(createDocument());
     this.currentCanvas = undefined;
@@ -219,13 +223,15 @@ export class CanvasEditorView {
 
   setAgentRunState(state) {
     this.agentRunState = state;
-    const busy = state !== "idle";
-    for (const [name, button] of Object.entries(this.toolButtons)) {
-      if (name !== "agent") button.disabled = busy;
-    }
-    this.saveButton.disabled = busy || this.operationInProgress;
-    this.titleInput.disabled = busy;
+    this.saveButton.disabled = this.operationInProgress;
     this.updateStatus();
+  }
+
+  notifyActiveAgentOfChange(document) {
+    const runId = this.renderer?.getAgentRunId();
+    if (runId === undefined || this.agentConnectionView === undefined) return;
+    const runtime = this.editor.getRuntimeSnapshot();
+    void this.agentConnectionView.notifyCanvasChanged(document, runId, runtime).catch(() => undefined);
   }
 
   updateToolState(tool) {

@@ -227,7 +227,7 @@ test("connected agent receives authoritative typed semantics and streams an acce
   await publish("capture.response.delta", { textDelta: "The sky " });
   await publish("capture.response.delta", { textDelta: "appears blue." });
   await publish("capture.response.completed", {});
-  await expect(page.getByRole("button", { name: "Text", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Text", exact: true })).toBeEnabled();
 
   const side = Math.min(box.width, box.height);
   const scale = side / 4096;

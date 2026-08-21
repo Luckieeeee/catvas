@@ -164,9 +164,21 @@ streamed edit → Accept/Discard flow. A run moves through `idle`, `capturing`,
 or strokes, update node content or presentation, move or scale a node, and remove a node.
 All operations stay in an `AgentPreviewPatch`: additions and updates render immediately,
 preview-deleted nodes are hidden, and the committed document and history remain untouched.
+Documents and nodes receive monotonic runtime revisions that are not part of saved JSON.
+Update, transform, and remove operations must include the advertised `expectedRevision`.
+Stale operations are skipped and returned in `run.conflict` with the latest node and
+revision so the agent can rebase without ending the run.
 The inline Stop pill publishes `run.cancelled` and freezes the received preview for Accept
 or Discard. Accept executes one `AgentPatchCommand`; undo and redo therefore move the whole
-run as one entry. Discard restores the exact pre-run view without adding history.
+run as one entry. The command applies and reverses only agent-touched nodes, preserving
+user commands interleaved during the run. Discard removes only the preview.
+
+Captured nodes, the lasso/response regions, and nodes or regions touched by streamed
+operations are locked. Other tools remain usable outside those locks, and committed user
+changes are delivered to the agent as revisioned `canvas.changed` events. A disconnect or
+timeout retains any partial preview for Accept or Discard while disabling new captures
+until reconnection. Stop, Accept, and Discard also exist as focusable DOM controls with a
+polite live status region; Escape cancels an unsubmitted capture.
 
 The canvas publishes an ordered `canvas.snapshot` and `run.started` pair with a run ID,
 followed by a compatibility `capture.request` containing semantic text/object summaries,
@@ -176,7 +188,7 @@ absolute PNG URL. The URL requires the session bearer token. When `image` is `nu
 `run.operations` messages and finish with `run.completed`, `run.failed`, or `run.cancelled`.
 Every operation is validated for version, type-specific fields, finite page geometry,
 message/count limits, monotonic sequence, and unique operation/addition IDs before the
-preview changes. Accepted runs publish `canvas.changed`. Legacy answer agents can stream
+preview changes. Accepted and interleaved user changes publish `canvas.changed`. Legacy answer agents can stream
 `capture.response.delta` events with
 `{requestId,textDelta}`, then publish `capture.response.completed` with the same request
 ID (and optionally a final `text`). `capture.response.failed` accepts

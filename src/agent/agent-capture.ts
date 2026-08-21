@@ -1,5 +1,5 @@
 import { clamp, type Point } from "../canvas/geometry.js";
-import type { CanvasNode } from "../document/model.js";
+import type { CanvasNode, RuntimeDocumentSnapshot } from "../document/model.js";
 import type { CanvasTextDocument } from "../document/model.js";
 import type { CanvasOperation, CanvasOperationsMessage } from "./canvas-operation.js";
 import {
@@ -25,6 +25,8 @@ export interface AgentCapture {
   readonly runId: string;
   /** Exact committed document on which streamed operations must be based. */
   readonly canvasSnapshot: Readonly<CanvasTextDocument>;
+  /** Runtime-only optimistic concurrency metadata; never persisted in document JSON. */
+  readonly runtimeSnapshot: RuntimeDocumentSnapshot;
   readonly lasso: {
     /** A simplified, closed page-space polygon. */
     readonly polygon: readonly Point[];
@@ -63,6 +65,8 @@ export interface AgentCaptureResponder {
   cancelled(message?: string): void;
   /** Registers the transport callback used by the inline Stop action. */
   onStopRequested(handler: () => void | Promise<void>): void;
+  /** Registers a transport callback for recoverable optimistic concurrency conflicts. */
+  onConflicts?(handler: (result: import("./canvas-operation.js").CanvasOperationApplyResult) => void | Promise<void>): void;
 }
 
 export interface AgentResponsePlacement {

@@ -3,7 +3,7 @@ import type { CanvasNode } from "../../document/model.js";
 import { MAX_OBJECT_SCALE, MIN_OBJECT_SCALE } from "../../document/model.js";
 import { TransformObjectsCommand } from "../../editor/commands/object-commands.js";
 import { clamp, isPointOnPage, type CanvasTransform, type Point } from "../../canvas/geometry.js";
-import type { SelectionBounds } from "./canvas-object.js";
+import { boundsForPoint, selectionBoundsForNodes, type SelectionBounds } from "./canvas-object.js";
 import type { CanvasDrawSession, CanvasToolType } from "./canvas-tool.js";
 import { TextInputController, type FinishInputAction } from "../text/text-input-controller.js";
 
@@ -22,6 +22,8 @@ export interface ObjectInteractionHost {
   hitTestSelectionBox(world: Point): boolean;
   hitTestResizeHandle(world: Point): boolean;
   nodesInBounds(bounds: SelectionBounds): readonly CanvasNode[];
+  isNodeLocked(id: string): boolean;
+  isRegionLocked(bounds: SelectionBounds): boolean;
   setSelection(ids: readonly string[]): void;
   applySelectionCursor(): void;
   render(): void;
@@ -136,7 +138,9 @@ export class ObjectInteractionController {
     if (!isPointOnPage(world, this.host.getTransform())) return false;
 
     const selected = this.host.getSelection();
+    if (this.host.isRegionLocked(boundsForPoint(world))) return false;
     if (selected.length > 0 && this.host.hitTestResizeHandle(world)) {
+      if (selected.some((node) => this.host.isNodeLocked(node.id))) return false;
       this.drag = this.createResize(clientPoint, pointerId, world, selected);
       this.canvas.style.cursor = "nwse-resize";
       return true;
@@ -147,11 +151,13 @@ export class ObjectInteractionController {
     if (tool.type === "select") {
       if (hit !== undefined) {
         const moving = selected.some((node) => node.id === hit.id) ? selected : [hit];
+        if (moving.some((node) => this.host.isNodeLocked(node.id))) return false;
         this.host.setSelection(moving.map((node) => node.id));
         this.drag = this.createMove(clientPoint, pointerId, world, moving);
         return true;
       }
       if (selected.length > 0 && this.host.hitTestSelectionBox(world)) {
+        if (selected.some((node) => this.host.isNodeLocked(node.id))) return false;
         this.drag = this.createMove(clientPoint, pointerId, world, selected);
         return true;
       }
@@ -170,6 +176,7 @@ export class ObjectInteractionController {
     }
 
     if (hit !== undefined) {
+      if (this.host.isNodeLocked(hit.id)) return false;
       this.host.setSelection([hit.id]);
       this.drag = this.createMove(clientPoint, pointerId, world, [hit]);
       return true;
@@ -262,6 +269,13 @@ export class ObjectInteractionController {
     const toolDraw = this.toolDraw;
     if (toolDraw?.pointerId === pointerId) {
       this.toolDraw = undefined;
+      const bounds = selectionBoundsForNodes([toolDraw.session.node], this.host.getTransform().scale);
+      if (bounds !== undefined && this.host.isRegionLocked(bounds)) {
+        this.host.setSelection([]);
+        this.host.applySelectionCursor();
+        this.host.render();
+        return;
+      }
       const id = toolDraw.session.commit(this.controller);
       this.host.setSelection(toolDraw.session.selectOnCommit === false || id === undefined ? [] : [id]);
       this.host.applySelectionCursor();
@@ -271,6 +285,15 @@ export class ObjectInteractionController {
     const drag = this.releaseDrag(pointerId);
     if (drag === undefined) return;
     if (!drag.moved || drag.kind === "marquee") {
+      this.host.render();
+      return;
+    }
+    const transformed = this.host.getSelection().map((node) => {
+      const item = drag.items.find((candidate) => candidate.id === node.id);
+      return item === undefined ? node : { ...node, x: item.x, y: item.y, scale: item.scale } as CanvasNode;
+    });
+    const transformedBounds = selectionBoundsForNodes(transformed, this.host.getTransform().scale);
+    if (transformedBounds !== undefined && this.host.isRegionLocked(transformedBounds)) {
       this.host.render();
       return;
     }

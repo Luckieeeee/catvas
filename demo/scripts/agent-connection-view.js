@@ -36,7 +36,9 @@ export class AgentConnectionView {
     this.reviewing = false;
     this.lastConnected = undefined;
     this.revocation = Promise.resolve();
+    this.changeNotifications = Promise.resolve();
     this.events = new AbortController();
+    this.captureAbort = undefined;
 
     const listenerOptions = { signal: this.events.signal };
     this.connectButton.addEventListener("click", () => this.open(), listenerOptions);
@@ -48,22 +50,38 @@ export class AgentConnectionView {
     this.render();
   }
 
+  abortCapture() {
+    this.captureAbort?.abort();
+    this.captureAbort = undefined;
+  }
+
   beginCanvasContext(canvasId = createCanvasConnectionId()) {
     this.contextVersion += 1;
+    this.abortCapture();
     this.connectionCanvasId = canvasId;
     this.trackRevocation(this.revoke({ silent: true }));
   }
 
-  whenIdle() {
-    return this.revocation;
-  }
-
   async requestCapture(capture, responder) {
-    return requestAgentCapture({ api: this.api, connection: this.connection, capture, responder });
+    this.abortCapture();
+    const abort = new AbortController();
+    this.captureAbort = abort;
+    try {
+      return await requestAgentCapture({ api: this.api, connection: this.connection, capture, responder, signal: abort.signal });
+    } finally {
+      if (this.captureAbort === abort) this.captureAbort = undefined;
+    }
   }
 
-  async notifyCanvasChanged(document, runId) {
-    await publishCanvasChanged({ api: this.api, connection: this.connection, document, runId });
+  whenIdle() {
+    return Promise.all([this.revocation, this.changeNotifications]).then(() => undefined);
+  }
+
+  async notifyCanvasChanged(document, runId, runtime) {
+    const connection = this.connection;
+    this.changeNotifications = this.changeNotifications.catch(() => undefined).then(() =>
+      publishCanvasChanged({ api: this.api, connection, document, runId, runtime }));
+    await this.changeNotifications;
   }
 
   destroy() {
@@ -119,6 +137,7 @@ export class AgentConnectionView {
       this.adoptSession(sessionId, session);
     } catch (error) {
       if (this.currentConnection(sessionId) === undefined) return;
+      this.abortCapture();
       this.connection = undefined;
       this.stopPolling();
       const detail = error.code === "session_expired"
@@ -182,6 +201,7 @@ export class AgentConnectionView {
   }
 
   async revoke({ silent, keepalive = false }) {
+    this.abortCapture();
     const connection = this.connection;
     this.connection = undefined;
     this.creating = false;

@@ -42,6 +42,16 @@ export interface CanvasTextDocument {
 /** Runtime editor data. Command history deliberately lives outside this type. */
 export interface EditorState {
   readonly document: CanvasTextDocument;
+  /** Monotonic runtime-only revision. It is deliberately absent from document JSON. */
+  readonly revision: number;
+  /** Runtime-only revisions, including tombstones for nodes removed this runtime. */
+  readonly nodeRevisions: ReadonlyMap<string, number>;
+}
+
+export interface RuntimeDocumentSnapshot {
+  readonly document: Readonly<CanvasTextDocument>;
+  readonly revision: number;
+  readonly nodeRevisions: Readonly<Record<string, number>>;
 }
 
 export function createDocument(nodes: readonly CanvasNode[] = []): CanvasTextDocument {
@@ -56,7 +66,66 @@ export function createDocument(nodes: readonly CanvasNode[] = []): CanvasTextDoc
 
 export function createEditorState(document: CanvasTextDocument = createDocument()): EditorState {
   validateDocument(document);
-  return { document };
+  return updateEditorRuntimeState(
+    { document } as EditorState,
+    document,
+    0,
+    new Map(document.nodes.map((node) => [node.id, 0])),
+  );
+}
+
+/** Internal-state constructor that keeps revisions invisible to JSON/object enumeration. */
+export function updateEditorRuntimeState(
+  state: EditorState,
+  document: CanvasTextDocument,
+  revision: number,
+  nodeRevisions: ReadonlyMap<string, number>,
+): EditorState {
+  const next = { ...state, document } as EditorState;
+  Object.defineProperties(next, {
+    revision: { value: revision, enumerable: false, configurable: false },
+    nodeRevisions: { value: new Map(nodeRevisions), enumerable: false, configurable: false },
+  });
+  return next;
+}
+
+export function runtimeSnapshot(state: EditorState): RuntimeDocumentSnapshot {
+  return {
+    document: copyDocument(state.document),
+    revision: state.revision,
+    nodeRevisions: Object.freeze(Object.fromEntries(state.nodeRevisions)),
+  };
+}
+
+export function copyDocument(document: Readonly<CanvasTextDocument>): CanvasTextDocument {
+  return {
+    ...document,
+    page: { ...document.page },
+    nodes: document.nodes.map(copyCanvasNode),
+  };
+}
+
+/** The single place where a new node list advances the runtime revisions. */
+export function withUpdatedNodes(state: EditorState, nodes: readonly CanvasNode[]): EditorState {
+  const document: CanvasTextDocument = { ...state.document, nodes: [...nodes] };
+  validateDocument(document);
+  if (documentsEqual(state.document, document)) return state;
+  const revision = state.revision + 1;
+  const previousById = new Map(state.document.nodes.map((node) => [node.id, node]));
+  const nodeRevisions = new Map(state.nodeRevisions);
+  const currentIds = new Set(document.nodes.map((node) => node.id));
+  for (const previous of state.document.nodes) {
+    if (!currentIds.has(previous.id)) nodeRevisions.set(previous.id, revision);
+  }
+  for (const node of document.nodes) {
+    nodeRevisions.set(
+      node.id,
+      canvasNodesEqual(previousById.get(node.id), node)
+        ? state.nodeRevisions.get(node.id) ?? 0
+        : revision,
+    );
+  }
+  return updateEditorRuntimeState(state, document, revision, nodeRevisions);
 }
 
 /** Validates unknown input and retains extra properties for lossless round-tripping. */
@@ -133,6 +202,10 @@ export function findNode(state: EditorState, id: string): CanvasNode | undefined
   return state.document.nodes[findNodeIndex(state, id)];
 }
 
+export function indexOfNode(nodes: readonly CanvasNode[], id: string): number {
+  return nodes.findIndex((node) => node.id === id);
+}
+
 export function addNode(state: EditorState, node: CanvasNode): EditorState {
   if (isEmptyNode(node)) {
     return state;
@@ -182,7 +255,7 @@ export function editNode(
   }
   const updated = updatedValue as unknown as CanvasNode;
   validateNode(updated);
-  if (nodesEqual(previous, updated)) {
+  if (canvasNodesEqual(previous, updated)) {
     return state;
   }
   return mutateNodes(state, (nodes) => {
@@ -222,10 +295,7 @@ export function documentsEqual(a: CanvasTextDocument, b: CanvasTextDocument): bo
   ) {
     return false;
   }
-  return a.nodes.every((node, index) => {
-    const other = b.nodes[index];
-    return other !== undefined && nodesEqual(node, other);
-  });
+  return a.nodes.every((node, index) => canvasNodesEqual(node, b.nodes[index]));
 }
 
 export function editorStatesEqual(a: EditorState, b: EditorState): boolean {
@@ -233,7 +303,7 @@ export function editorStatesEqual(a: EditorState, b: EditorState): boolean {
 }
 
 function findNodeIndex(state: EditorState, id: string): number {
-  return state.document.nodes.findIndex((node) => node.id === id);
+  return indexOfNode(state.document.nodes, id);
 }
 
 function createNodeOperations<TNode extends CanvasNode>(type: TNode["type"]) {
@@ -255,9 +325,7 @@ function createNodeOperations<TNode extends CanvasNode>(type: TNode["type"]) {
 function mutateNodes(state: EditorState, mutate: (nodes: CanvasNode[]) => void): EditorState {
   const nodes = state.document.nodes.map(copyCanvasNode);
   mutate(nodes);
-  const document: CanvasTextDocument = { ...state.document, nodes };
-  validateDocument(document);
-  return { ...state, document };
+  return withUpdatedNodes(state, nodes);
 }
 
 function validateNode(node: CanvasNode): void {
@@ -274,7 +342,11 @@ export function copyCanvasNode(node: CanvasNode): CanvasNode {
     : strokeNodeDefinition.copy(node);
 }
 
-function nodesEqual(a: CanvasNode, b: CanvasNode): boolean {
+export function canvasNodesEqual(
+  a: Readonly<CanvasNode> | undefined,
+  b: Readonly<CanvasNode> | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
   if (
     a.id !== b.id || a.type !== b.type || a.x !== b.x || a.y !== b.y ||
     (a.scale ?? 1) !== (b.scale ?? 1)

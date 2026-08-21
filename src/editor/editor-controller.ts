@@ -7,12 +7,14 @@ import {
 } from "./commands/text-commands.js";
 import {
   type CanvasTextDocument,
+  type RuntimeDocumentSnapshot,
   type TextNodeStyle,
   type TextNode,
   createDocument,
   createEditorState,
   definedTextNodeStyle,
   findTextNode,
+  runtimeSnapshot,
   validateDocument,
 } from "../document/model.js";
 
@@ -91,6 +93,7 @@ export interface TextCanvasEditor {
   canRedo(): boolean;
 
   getSnapshot(): Readonly<CanvasTextDocument>;
+  getRuntimeSnapshot(): RuntimeDocumentSnapshot;
   subscribe(listener: EditorListener): () => void;
   destroy(): void;
 }
@@ -215,6 +218,10 @@ export class EditorController implements TextCanvasEditor {
 
   getSnapshot(): Readonly<CanvasTextDocument> {
     return this.snapshot();
+  }
+
+  getRuntimeSnapshot(): RuntimeDocumentSnapshot {
+    return deepFreeze(runtimeSnapshot(this.commands.state));
   }
 
   subscribe(listener: EditorListener): () => void {
